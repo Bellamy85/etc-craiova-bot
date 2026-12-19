@@ -50,7 +50,8 @@ if (!process.env.DISCORD_TOKEN) {
 const client = new Client({
     intents: [
         GatewayIntentBits.Guilds,
-        GatewayIntentBits.GuildMembers
+        GatewayIntentBits.GuildMembers,
+        GatewayIntentBits.GuildMessages
     ]
 });
 
@@ -206,9 +207,7 @@ async function publicaMeniuri(interaction) {
 
     try {
         const canalMeniu = await client.channels.fetch(CANAL_MENIU);
-        const canalProgramari = await client.channels.fetch(
-            CANAL_PROGRAMARI
-        );
+        const canalProgramari = await client.channels.fetch(CANAL_PROGRAMARI);
 
         if (!canalMeniu?.isTextBased()) {
             throw new Error('Canalul Asistență nu a fost găsit.');
@@ -232,10 +231,7 @@ async function publicaMeniuri(interaction) {
         });
 
         return interaction.editReply({
-            content:
-                '✅ Meniurile au fost publicate!\n' +
-                '📅 Programări\n' +
-                '🛟 Asistență'
+            content: '✅ Meniurile ETC Craiova au fost publicate!'
         });
 
     } catch (error) {
@@ -519,9 +515,10 @@ async function deschideTichet(interaction) {
     }
 
     const guild = interaction.guild;
+    const canale = await guild.channels.fetch();
 
-    // Verificăm dacă utilizatorul are deja un tichet deschis.
-    const existent = guild.channels.cache.find(channel =>
+    const existent = canale.find(channel =>
+        channel &&
         channel.type === ChannelType.GuildText &&
         channel.topic?.includes(`ETC_TICKET_OWNER=${interaction.user.id}`) &&
         !channel.topic?.includes('ETC_TICKET_CLOSED=true')
@@ -596,7 +593,7 @@ async function deschideTichet(interaction) {
 
         const embed = new EmbedBuilder()
             .setColor(0xD4AF37)
-            .setTitle('🎫 ETC CRAIOVA – TIChet DE ASISTENȚĂ')
+            .setTitle('🎫 ETC CRAIOVA – TICHET DE ASISTENȚĂ')
             .setDescription(
                 `Salut, ${interaction.user}!\n\n` +
                 'Tichetul tău privat a fost creat.\n\n' +
@@ -644,7 +641,72 @@ async function deschideTichet(interaction) {
 }
 
 // ==========================================
-// ÎNCHIDERE TICHet
+// MESAJ NOU ÎN TICHet
+// ==========================================
+
+client.on(Events.MessageCreate, async message => {
+    try {
+        if (!message.guild || message.guild.id !== GUILD_ID) return;
+        if (message.author.bot) return;
+
+        const canal = message.channel;
+
+        if (
+            canal.type !== ChannelType.GuildText ||
+            !canal.topic?.includes('ETC_TICKET_OWNER=')
+        ) {
+            return;
+        }
+
+        if (canal.topic.includes('ETC_TICKET_CLOSED=true')) return;
+
+        const potrivire = canal.topic.match(/ETC_TICKET_OWNER=(\d+)/);
+
+        if (!potrivire) return;
+
+        const proprietarTichet = potrivire[1];
+
+        // Notificăm conducerea numai când scrie clientul.
+        if (message.author.id !== proprietarTichet) return;
+
+        const ownerId = message.guild.ownerId;
+
+        const embed = new EmbedBuilder()
+            .setColor(0x2ECC71)
+            .setTitle('✅ MESAJ PRIMIT – ETC CRAIOVA')
+            .setDescription(
+                'Mesajul tău a fost primit cu succes!\n\n' +
+                'Conducerea ETC Craiova a fost notificată și îți va răspunde direct în acest tichet.'
+            )
+            .setFooter({
+                text: 'ETC Craiova • Confirmare automată'
+            })
+            .setTimestamp();
+
+        await canal.send({
+            content:
+                `📩 **NOTIFICARE PENTRU CONDUCERE**\n` +
+                `<@${ownerId}> <@&${ROLE_VICE_PRESEDINTE}>\n\n` +
+                `Un client a trimis un mesaj nou în tichetul ${canal}.\n` +
+                'Vă rugăm să verificați solicitarea și să răspundeți direct aici.',
+            embeds: [embed],
+            allowedMentions: {
+                users: [ownerId],
+                roles: [ROLE_VICE_PRESEDINTE]
+            }
+        });
+
+        console.log(
+            `[TICHET] Mesaj nou de la ${message.author.tag} în ${canal.name}`
+        );
+
+    } catch (error) {
+        console.error('[EROARE MESAJ TICHET]', error);
+    }
+});
+
+// ==========================================
+// ÎNCHIDERE TICHET
 // ==========================================
 
 async function inchideTichet(interaction) {
@@ -699,8 +761,7 @@ async function inchideTichet(interaction) {
             `ETC_TICKET_OWNER=${proprietarTichet}; ETC_TICKET_CLOSED=true`
         );
 
-        const mesaj = interaction.message;
-        const randuri = mesaj.components.map(rand =>
+        const randuri = interaction.message.components.map(rand =>
             ActionRowBuilder.from(rand).setComponents(
                 ...rand.components.map(buton =>
                     ButtonBuilder.from(buton).setDisabled(true)
@@ -708,14 +769,14 @@ async function inchideTichet(interaction) {
             )
         );
 
-        await mesaj.edit({ components: randuri });
+        await interaction.message.edit({
+            components: randuri
+        });
 
         await canal.send(
             `🔒 Tichetul a fost închis de **${interaction.user.tag}**. ` +
             'Conversația rămâne disponibilă pentru consultare.'
         );
-
-        return;
 
     } catch (error) {
         console.error('[EROARE ÎNCHIDERE TICHET]', error);
@@ -823,14 +884,12 @@ client.on(Events.GuildMemberAdd, async member => {
 
 client.on(Events.InteractionCreate, async interaction => {
     try {
-        // COMANDA MENIU
         if (interaction.isChatInputCommand()) {
             if (interaction.commandName === 'meniu') {
                 return await publicaMeniuri(interaction);
             }
         }
 
-        // BUTOANE
         if (interaction.isButton()) {
             switch (interaction.customId) {
                 case 'etc_programari':
@@ -858,7 +917,6 @@ client.on(Events.InteractionCreate, async interaction => {
             }
         }
 
-        // FORMULAR PROGRAMARE
         if (
             interaction.isModalSubmit() &&
             interaction.customId === 'etc_modal_programare'
@@ -899,8 +957,9 @@ client.once(Events.ClientReady, async () => {
         console.log('Programări staff:', CANAL_PROGRAMARI_STAFF);
         console.log('Rol Vice Președinte:', ROLE_VICE_PRESEDINTE);
         console.log('Sistem tichete private: ACTIV');
-        console.log('Asistență: ACTIV');
-        console.log('Informații: ACTIV');
+        console.log('Confirmări automate tichete: ACTIV');
+        console.log('Notificări conducere: ACTIV');
+        console.log('Răspunsuri în tichete: ACTIV');
 
     } catch (error) {
         console.error('[EROARE ÎNREGISTRARE COMENZI]', error);
