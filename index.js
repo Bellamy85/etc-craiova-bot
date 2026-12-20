@@ -27,15 +27,18 @@ require('dotenv').config();
 const CLIENT_ID = '1583784648276967497';
 const GUILD_ID = '1583092125204218040';
 
-// ID-URILE CATEGORIILOR DISCORD
+// CATEGORII BOT
 const CATEGORIE_CENTRU_BOT = '1584284278139650068';
 const CATEGORIE_ETC_CRAIOVA_BOT = '1584063532117401600';
 
-// NUMELE CANALELOR DE TESTARE
+// CANALE TESTARE
 const NUME_CANAL_TESTE = '⚙️・teste-comenzi';
 
-const CANAL_BUN_VENIT = '1583092127728935043';
+// CATEGORII TICHETE
+const CATEGORIE_TICHETE_ACTIVE = '1584068097181225150';
+const CATEGORIE_TICHETE_ARHIVA = '1584068380418248744';
 
+const CANAL_BUN_VENIT = '1583092127728935043';
 const CANAL_PROGRAMARI_STAFF = '1583835709905567824';
 
 const ROLE_VICE_PRESEDINTE = '1583355483958288488';
@@ -123,6 +126,39 @@ function esteTichet(canal) {
 function obtineProprietarTichet(canal) {
     const potrivire = canal.topic?.match(/ETC_TICKET_OWNER=(\d+)/);
     return potrivire ? potrivire[1] : null;
+}
+
+// ==========================================
+// VERIFICARE CATEGORII TICHETE
+// ==========================================
+
+async function obtineCategorieTichet(guild, categorieId, numeCategorie) {
+    let categorie;
+
+    try {
+        categorie = await guild.channels.fetch(categorieId);
+    } catch (error) {
+        throw new Error(
+            `Nu pot accesa categoria ${numeCategorie} (${categorieId}). ` +
+            `Discord: ${error.message}`
+        );
+    }
+
+    if (!categorie || categorie.type !== ChannelType.GuildCategory) {
+        throw new Error(
+            `ID-ul ${categorieId} nu este o categorie Discord validă pentru ${numeCategorie}.`
+        );
+    }
+
+    const membruBot = await guild.members.fetch(client.user.id);
+
+    if (!membruBot.permissions.has(PermissionFlagsBits.ManageChannels)) {
+        throw new Error(
+            'Botului îi lipsește permisiunea Manage Channels pentru gestionarea tichetelor.'
+        );
+    }
+
+    return categorie;
 }
 
 // ==========================================
@@ -658,7 +694,7 @@ async function gestioneazaDecizie(interaction, aproba) {
 }
 
 // ==========================================
-// CREARE TICHet PRIVAT
+// CREARE TICHet PRIVAT ÎN CATEGORIA ACTIVE
 // ==========================================
 
 async function creeazaTichet(interaction) {
@@ -672,6 +708,14 @@ async function creeazaTichet(interaction) {
 
     try {
         const guild = interaction.guild;
+
+        // Verificăm categoria înainte de orice creare.
+        // Dacă nu există, tichetul NU va fi creat în altă parte.
+        const categorieActiva = await obtineCategorieTichet(
+            guild,
+            CATEGORIE_TICHETE_ACTIVE,
+            'ETC TICHETE ACTIVE'
+        );
 
         const canale = await guild.channels.fetch();
 
@@ -738,17 +782,30 @@ async function creeazaTichet(interaction) {
             }
         ];
 
+        // parent fixează canalul direct în categoria TICHETE ACTIVE.
         const canal = await guild.channels.create({
             name: numeCanal,
             type: ChannelType.GuildText,
+            parent: categorieActiva.id,
             topic: `ETC_TICKET_OWNER=${interaction.user.id}`,
             permissionOverwrites: overwrites,
             reason: `Tichet privat pentru ${interaction.user.tag}`
         });
 
+        // Verificare suplimentară: nu acceptăm un tichet în altă categorie.
+        if (canal.parentId !== CATEGORIE_TICHETE_ACTIVE) {
+            await canal.delete(
+                'Tichetul nu a fost creat în categoria ETC TICHETE ACTIVE.'
+            ).catch(console.error);
+
+            throw new Error(
+                'Discord nu a plasat tichetul în categoria ETC TICHETE ACTIVE. Canalul a fost șters.'
+            );
+        }
+
         const embed = new EmbedBuilder()
             .setColor(0xD4AF37)
-            .setTitle('🎫 ETC CRAIOVA – TICHet DE ASISTENȚĂ')
+            .setTitle('🎫 ETC CRAIOVA – TICHET DE ASISTENȚĂ')
             .setDescription(
                 `Salut, ${interaction.user}!\n\n` +
                 'Tichetul tău privat a fost creat.\n\n' +
@@ -778,8 +835,12 @@ async function creeazaTichet(interaction) {
             }
         });
 
+        console.log(
+            `[TICHET CREAT] ${canal.name} | Categorie: ${categorieActiva.name} (${categorieActiva.id})`
+        );
+
         return interaction.editReply({
-            content: `✅ Tichetul tău privat a fost creat: ${canal}`
+            content: `✅ Tichetul tău privat a fost creat în categoria **ETC TICHETE ACTIVE**: ${canal}`
         });
 
     } catch (error) {
@@ -787,13 +848,15 @@ async function creeazaTichet(interaction) {
 
         return interaction.editReply({
             content:
-                '❌ Nu am putut crea tichetul. Verifică permisiunile botului.'
+                '❌ Nu am putut crea tichetul în categoria **ETC TICHETE ACTIVE**.\n\n' +
+                `Detalii: ${error.message}\n\n` +
+                'Nu a fost încercată crearea tichetului în afara categoriei stabilite.'
         });
     }
 }
 
 // ==========================================
-// ÎNCHIDERE TICHet
+// ÎNCHIDERE ȘI MUTARE TICHet ÎN ARHIVĂ
 // ==========================================
 
 async function inchideTichet(interaction) {
@@ -824,6 +887,19 @@ async function inchideTichet(interaction) {
     await interaction.deferReply();
 
     try {
+        // Verificăm arhiva înainte de a modifica tichetul.
+        const categorieArhiva = await obtineCategorieTichet(
+            interaction.guild,
+            CATEGORIE_TICHETE_ARHIVA,
+            'ETC TICHETE ARHIVA'
+        );
+
+        // Mutăm canalul în arhivă. Păstrăm permisiunile individuale.
+        await canal.setParent(categorieArhiva.id, {
+            lockPermissions: false,
+            reason: `Tichet închis și arhivat de ${interaction.user.tag}`
+        });
+
         await canal.permissionOverwrites.edit(proprietarId, {
             SendMessages: false,
             ViewChannel: true,
@@ -840,9 +916,9 @@ async function inchideTichet(interaction) {
 
         const embed = new EmbedBuilder()
             .setColor(0xE74C3C)
-            .setTitle('🔒 TICHet ÎNCHIS')
+            .setTitle('🔒 TICHET ÎNCHIS')
             .setDescription(
-                'Acest tichet a fost închis.\n\n' +
+                'Acest tichet a fost închis și mutat în categoria **ETC TICHETE ARHIVA**.\n\n' +
                 'Conversația rămâne disponibilă pentru consultare de către client și conducere.'
             )
             .setTimestamp();
@@ -861,13 +937,17 @@ async function inchideTichet(interaction) {
             components: [dezactivare]
         });
 
-        console.log(`[TICHET ÎNCHIS] ${canal.name}`);
+        console.log(
+            `[TICHET ARHIVAT] ${canal.name} | Categoria: ${categorieArhiva.name} (${categorieArhiva.id})`
+        );
 
     } catch (error) {
         console.error('[EROARE ÎNCHIDERE TICHET]', error);
 
         return interaction.editReply({
-            content: '❌ Nu am putut închide tichetul.'
+            content:
+                '❌ Nu am putut muta și închide tichetul în categoria **ETC TICHETE ARHIVA**.\n\n' +
+                `Detalii: ${error.message}`
         });
     }
 }
@@ -1161,9 +1241,13 @@ client.once(Events.ClientReady, async () => {
         console.log('Categoria CENTRU-BOT-ETC:', CATEGORIE_CENTRU_BOT);
         console.log('Categoria ETC CRAIOVA BOT:', CATEGORIE_ETC_CRAIOVA_BOT);
         console.log('Canal testare:', NUME_CANAL_TESTE);
+        console.log('Categoria tichete active:', CATEGORIE_TICHETE_ACTIVE);
+        console.log('Categoria tichete arhivă:', CATEGORIE_TICHETE_ARHIVA);
         console.log('Personalul programării:', CANAL_PROGRAMARI_STAFF);
         console.log('Rol Vice Președinte:', ROLE_VICE_PRESEDINTE);
         console.log('Sistem tichete private: ACTIV');
+        console.log('Creare tichete în categoria activă: ACTIV');
+        console.log('Mutare tichete în categoria arhivă: ACTIV');
         console.log('Confirmări automate tichete: ACTIV');
         console.log('Notificări conducere: ACTIV');
         console.log('Răspunsuri AI Groq: CONFIGURATE');
