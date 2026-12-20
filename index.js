@@ -1,4 +1,3 @@
-
 const {
     Client,
     GatewayIntentBits,
@@ -27,16 +26,20 @@ require('dotenv').config();
 const CLIENT_ID = '1583784648276967497';
 const GUILD_ID = '1583092125204218040';
 
-// CATEGORII BOT
 const CATEGORIE_CENTRU_BOT = '1584284278139650068';
 const CATEGORIE_ETC_CRAIOVA_BOT = '1584063532117401600';
 
-// CANALE TESTARE
 const NUME_CANAL_TESTE = '⚙️・teste-comenzi';
 
-// CATEGORII TICHETE
 const CATEGORIE_TICHETE_ACTIVE = '1584068097181225150';
 const CATEGORIE_TICHETE_ARHIVA = '1584068380418248744';
+
+// CANALE NOTIFICĂRI TICHETE
+const CANAL_NOTIFICARI_TICHETE = '1584064252896084100';
+const CANAL_TICHETE_NOI = '1584064891789119629';
+const CANAL_TICHETE_INCHISE = '1584065108403822592';
+
+// Canalul Tichet Bot din CENTRU-BOT-ETC nu este folosit.
 
 const CANAL_BUN_VENIT = '1583092127728935043';
 const CANAL_PROGRAMARI_STAFF = '1583835709905567824';
@@ -129,6 +132,75 @@ function obtineProprietarTichet(canal) {
 }
 
 // ==========================================
+// CANALE NOTIFICĂRI
+// ==========================================
+
+async function obtineCanalNotificari(guild, canalId, nume) {
+    let canal;
+
+    try {
+        canal = await guild.channels.fetch(canalId);
+    } catch (error) {
+        throw new Error(
+            `Nu pot accesa canalul ${nume} (${canalId}): ${error.message}`
+        );
+    }
+
+    if (!canal || !canal.isTextBased() || canal.type !== ChannelType.GuildText) {
+        throw new Error(
+            `Canalul ${nume} (${canalId}) nu este un canal text valid.`
+        );
+    }
+
+    const permisiuni = canal.permissionsFor(client.user);
+
+    if (
+        !permisiuni ||
+        !permisiuni.has(PermissionFlagsBits.ViewChannel) ||
+        !permisiuni.has(PermissionFlagsBits.SendMessages) ||
+        !permisiuni.has(PermissionFlagsBits.EmbedLinks)
+    ) {
+        throw new Error(
+            `Botul nu are permisiunile necesare în canalul ${nume}.`
+        );
+    }
+
+    return canal;
+}
+
+async function trimiteNotificareTichet(
+    guild,
+    canalId,
+    numeCanal,
+    embed,
+    mesaj = ''
+) {
+    try {
+        const canal = await obtineCanalNotificari(
+            guild,
+            canalId,
+            numeCanal
+        );
+
+        await canal.send({
+            content: mesaj,
+            embeds: [embed],
+            allowedMentions: { parse: [] }
+        });
+
+        console.log(`[NOTIFICARE TICHET] Trimisă în ${numeCanal}.`);
+        return true;
+
+    } catch (error) {
+        console.error(
+            `[EROARE NOTIFICARE ${numeCanal}]`,
+            error
+        );
+        return false;
+    }
+}
+
+// ==========================================
 // VERIFICARE CATEGORII TICHETE
 // ==========================================
 
@@ -162,7 +234,7 @@ async function obtineCategorieTichet(guild, categorieId, numeCategorie) {
 }
 
 // ==========================================
-// IDENTIFICARE CANAL TESTARE DIN CATEGORIE
+// IDENTIFICARE CANAL TESTARE
 // ==========================================
 
 async function obtineCanalTestare(guild, categorieId, numeCategorie) {
@@ -317,7 +389,7 @@ function creeazaPanouProgramari() {
 }
 
 // ==========================================
-// PUBLICARE MENIURI ÎN CANALELE DE TESTARE
+// PUBLICARE MENIURI
 // ==========================================
 
 async function publicaMeniuri(interaction) {
@@ -358,40 +430,25 @@ async function publicaMeniuri(interaction) {
         const meniu = creeazaMeniuPrincipal();
         const panou = creeazaPanouProgramari();
 
-        try {
-            await canalCentruBot.send({
-                embeds: [meniu.embed],
-                components: [meniu.butoane]
-            });
+        await canalCentruBot.send({
+            embeds: [meniu.embed],
+            components: [meniu.butoane]
+        });
 
-            console.log('[MENIU] Meniul principal a fost publicat.');
-        } catch (error) {
-            throw new Error(
-                `Eroare la publicarea meniului principal în ` +
-                `#${canalCentruBot.name} (${canalCentruBot.id}): ${error.message}`
-            );
-        }
+        console.log('[MENIU] Meniul principal a fost publicat.');
 
-        try {
-            await canalEtcCraiova.send({
-                embeds: [panou.embed],
-                components: [panou.butoane]
-            });
+        await canalEtcCraiova.send({
+            embeds: [panou.embed],
+            components: [panou.butoane]
+        });
 
-            console.log('[MENIU] Panoul de programări a fost publicat.');
-        } catch (error) {
-            throw new Error(
-                `Eroare la publicarea panoului de programări în ` +
-                `#${canalEtcCraiova.name} (${canalEtcCraiova.id}): ${error.message}`
-            );
-        }
+        console.log('[MENIU] Panoul de programări a fost publicat.');
 
         return interaction.editReply({
             content:
                 '✅ **Testarea meniurilor ETC Craiova a reușit!**\n\n' +
                 `👑 Meniu principal publicat în ${canalCentruBot}.\n` +
-                `📅 Panou programări publicat în ${canalEtcCraiova}.\n\n` +
-                'Această confirmare este vizibilă doar pentru tine.'
+                `📅 Panou programări publicat în ${canalEtcCraiova}.`
         });
 
     } catch (error) {
@@ -400,8 +457,7 @@ async function publicaMeniuri(interaction) {
         return interaction.editReply({
             content:
                 '❌ **Publicarea meniurilor a eșuat.**\n\n' +
-                `Detalii: ${error.message}\n\n` +
-                'Verifică mesajul din consola FadeHost pentru diagnosticul complet.'
+                `Detalii: ${error.message}`
         });
     }
 }
@@ -694,7 +750,7 @@ async function gestioneazaDecizie(interaction, aproba) {
 }
 
 // ==========================================
-// CREARE TICHet PRIVAT ÎN CATEGORIA ACTIVE
+// CREARE TICHET PRIVAT
 // ==========================================
 
 async function creeazaTichet(interaction) {
@@ -709,8 +765,6 @@ async function creeazaTichet(interaction) {
     try {
         const guild = interaction.guild;
 
-        // Verificăm categoria înainte de orice creare.
-        // Dacă nu există, tichetul NU va fi creat în altă parte.
         const categorieActiva = await obtineCategorieTichet(
             guild,
             CATEGORIE_TICHETE_ACTIVE,
@@ -782,7 +836,6 @@ async function creeazaTichet(interaction) {
             }
         ];
 
-        // parent fixează canalul direct în categoria TICHETE ACTIVE.
         const canal = await guild.channels.create({
             name: numeCanal,
             type: ChannelType.GuildText,
@@ -792,7 +845,6 @@ async function creeazaTichet(interaction) {
             reason: `Tichet privat pentru ${interaction.user.tag}`
         });
 
-        // Verificare suplimentară: nu acceptăm un tichet în altă categorie.
         if (canal.parentId !== CATEGORIE_TICHETE_ACTIVE) {
             await canal.delete(
                 'Tichetul nu a fost creat în categoria ETC TICHETE ACTIVE.'
@@ -835,6 +887,59 @@ async function creeazaTichet(interaction) {
             }
         });
 
+        // NOTIFICARE ÎN CANALUL TICHET NOU
+        const dataCreare = new Date(canal.createdTimestamp);
+
+        const embedTichetNou = new EmbedBuilder()
+            .setColor(0x2ECC71)
+            .setTitle('🎫 TICHET NOU CREAT')
+            .setDescription(
+                'Un client a deschis un tichet privat nou.'
+            )
+            .addFields(
+                {
+                    name: '👤 Client',
+                    value: `${interaction.user} (${interaction.user.tag})`
+                },
+                {
+                    name: '📁 Tichet',
+                    value: `${canal}`
+                },
+                {
+                    name: '🆔 ID tichet',
+                    value: canal.id
+                },
+                {
+                    name: '📅 Data creării',
+                    value: dataCreare.toLocaleDateString('ro-RO', {
+                        timeZone: 'Europe/Bucharest'
+                    }),
+                    inline: true
+                },
+                {
+                    name: '🕒 Ora creării',
+                    value: dataCreare.toLocaleTimeString('ro-RO', {
+                        timeZone: 'Europe/Bucharest'
+                    }),
+                    inline: true
+                },
+                {
+                    name: '📂 Categorie',
+                    value: categorieActiva.name
+                }
+            )
+            .setFooter({
+                text: `ETC Craiova • Client ID: ${interaction.user.id}`
+            })
+            .setTimestamp(dataCreare);
+
+        await trimiteNotificareTichet(
+            guild,
+            CANAL_TICHETE_NOI,
+            'Tichet nou',
+            embedTichetNou
+        );
+
         console.log(
             `[TICHET CREAT] ${canal.name} | Categorie: ${categorieActiva.name} (${categorieActiva.id})`
         );
@@ -856,7 +961,7 @@ async function creeazaTichet(interaction) {
 }
 
 // ==========================================
-// ÎNCHIDERE ȘI MUTARE TICHet ÎN ARHIVĂ
+// ÎNCHIDERE ȘI MUTARE TICHET ÎN ARHIVĂ
 // ==========================================
 
 async function inchideTichet(interaction) {
@@ -887,14 +992,14 @@ async function inchideTichet(interaction) {
     await interaction.deferReply();
 
     try {
-        // Verificăm arhiva înainte de a modifica tichetul.
         const categorieArhiva = await obtineCategorieTichet(
             interaction.guild,
             CATEGORIE_TICHETE_ARHIVA,
             'ETC TICHETE ARHIVA'
         );
 
-        // Mutăm canalul în arhivă. Păstrăm permisiunile individuale.
+        const dataInchidere = new Date();
+
         await canal.setParent(categorieArhiva.id, {
             lockPermissions: false,
             reason: `Tichet închis și arhivat de ${interaction.user.tag}`
@@ -910,6 +1015,8 @@ async function inchideTichet(interaction) {
 
         await canal.setTopic(topicNou);
 
+        const numeVechi = canal.name;
+
         await canal.setName(
             `inchis-${canal.name.replace(/^tichet-/, '')}`.slice(0, 100)
         );
@@ -921,7 +1028,7 @@ async function inchideTichet(interaction) {
                 'Acest tichet a fost închis și mutat în categoria **ETC TICHETE ARHIVA**.\n\n' +
                 'Conversația rămâne disponibilă pentru consultare de către client și conducere.'
             )
-            .setTimestamp();
+            .setTimestamp(dataInchidere);
 
         const dezactivare = new ActionRowBuilder().addComponents(
             new ButtonBuilder()
@@ -937,8 +1044,63 @@ async function inchideTichet(interaction) {
             components: [dezactivare]
         });
 
+        // NOTIFICARE ÎN CANALUL TICHET ÎNCHIS
+        const embedTichetInchis = new EmbedBuilder()
+            .setColor(0xE74C3C)
+            .setTitle('🔒 TICHET ÎNCHIS')
+            .setDescription(
+                'Un tichet ETC Craiova a fost închis și arhivat.'
+            )
+            .addFields(
+                {
+                    name: '👤 Client',
+                    value: `<@${proprietarId}>`
+                },
+                {
+                    name: '📁 Tichet',
+                    value: `#${canal.name}`
+                },
+                {
+                    name: '🆔 ID tichet',
+                    value: canal.id
+                },
+                {
+                    name: '👮 Închis de',
+                    value: `${interaction.user.tag} (${interaction.user.id})`
+                },
+                {
+                    name: '📅 Data închiderii',
+                    value: dataInchidere.toLocaleDateString('ro-RO', {
+                        timeZone: 'Europe/Bucharest'
+                    }),
+                    inline: true
+                },
+                {
+                    name: '🕒 Ora închiderii',
+                    value: dataInchidere.toLocaleTimeString('ro-RO', {
+                        timeZone: 'Europe/Bucharest'
+                    }),
+                    inline: true
+                },
+                {
+                    name: '📂 Arhivă',
+                    value: categorieArhiva.name
+                }
+            )
+            .setFooter({
+                text: `ETC Craiova • Client ID: ${proprietarId}`
+            })
+            .setTimestamp(dataInchidere);
+
+        await trimiteNotificareTichet(
+            interaction.guild,
+            CANAL_TICHETE_INCHISE,
+            'Tichet închis',
+            embedTichetInchis
+        );
+
         console.log(
-            `[TICHET ARHIVAT] ${canal.name} | Categoria: ${categorieArhiva.name} (${categorieArhiva.id})`
+            `[TICHET ARHIVAT] ${numeVechi} | Categoria: ${categorieArhiva.name} (${categorieArhiva.id})`
         );
 
     } catch (error) {
@@ -1057,28 +1219,58 @@ async function proceseazaMesajClient(message) {
 
     const proprietarId = obtineProprietarTichet(canal);
 
-    // AI răspunde doar clientului care deține tichetul.
     if (message.author.id !== proprietarId) return;
 
     const ownerId = message.guild.ownerId;
 
-    // Notificăm conducerea la fiecare mesaj nou al clientului.
-    try {
-        await canal.send({
-            content:
-                '📩 **NOTIFICARE PENTRU CONDUCERE**\n' +
-                `<@${ownerId}> <@&${ROLE_VICE_PRESEDINTE}>\n` +
-                `Client: <@${proprietarId}>\n` +
-                `Tichet: ${canal}\n\n` +
-                'Un client a trimis un mesaj nou. Asistentul AI va încerca să îl ajute.',
-            allowedMentions: {
-                users: [ownerId],
-                roles: [ROLE_VICE_PRESEDINTE]
+    // NOTIFICARE ÎN CANALUL TICHET
+    const dataMesaj = new Date(message.createdTimestamp);
+
+    const embedNotificare = new EmbedBuilder()
+        .setColor(0x3498DB)
+        .setTitle('📩 MESAJ NOU ÎNTR-UN TICHET PRIVAT')
+        .setDescription(
+            'Un client a trimis un mesaj nou în tichetul său privat.'
+        )
+        .addFields(
+            {
+                name: '👤 Client',
+                value: `<@${proprietarId}>`
+            },
+            {
+                name: '📁 Tichet',
+                value: `${canal}`
+            },
+            {
+                name: '📝 Mesaj',
+                value: message.content?.trim()
+                    ? message.content.slice(0, 1000)
+                    : 'Mesaj fără text (posibil atașament).'
+            },
+            {
+                name: '📅 Data',
+                value: dataMesaj.toLocaleDateString('ro-RO', {
+                    timeZone: 'Europe/Bucharest'
+                }),
+                inline: true
+            },
+            {
+                name: '🕒 Ora',
+                value: dataMesaj.toLocaleTimeString('ro-RO', {
+                    timeZone: 'Europe/Bucharest'
+                }),
+                inline: true
             }
-        });
-    } catch (error) {
-        console.error('[EROARE NOTIFICARE CONDUCERE]', error);
-    }
+        )
+        .setTimestamp(dataMesaj);
+
+    await trimiteNotificareTichet(
+        message.guild,
+        CANAL_NOTIFICARI_TICHETE,
+        'Tichet',
+        embedNotificare,
+        `<@${ownerId}> <@&${ROLE_VICE_PRESEDINTE}>`
+    );
 
     const coadaVeche = coziTichete.get(canal.id) || Promise.resolve();
 
@@ -1122,7 +1314,7 @@ async function proceseazaMesajClient(message) {
 }
 
 // ==========================================
-// MESAJ NOU ÎN TICHet
+// MESAJ NOU ÎN TICHET
 // ==========================================
 
 client.on(Events.MessageCreate, async message => {
@@ -1143,14 +1335,12 @@ client.on(Events.MessageCreate, async message => {
 
 client.on(Events.InteractionCreate, async interaction => {
     try {
-        // COMANDA /MENIU
         if (interaction.isChatInputCommand()) {
             if (interaction.commandName === 'meniu') {
                 return await publicaMeniuri(interaction);
             }
         }
 
-        // BUTOANE
         if (interaction.isButton()) {
             if (interaction.customId === 'etc_programari') {
                 return await deschideFormularProgramare(interaction);
@@ -1201,7 +1391,6 @@ client.on(Events.InteractionCreate, async interaction => {
             }
         }
 
-        // TRIMITERE FORMULAR
         if (
             interaction.isModalSubmit() &&
             interaction.customId === 'etc_modal_programare'
@@ -1243,15 +1432,22 @@ client.once(Events.ClientReady, async () => {
         console.log('Canal testare:', NUME_CANAL_TESTE);
         console.log('Categoria tichete active:', CATEGORIE_TICHETE_ACTIVE);
         console.log('Categoria tichete arhivă:', CATEGORIE_TICHETE_ARHIVA);
+        console.log('Canal notificări tichete:', CANAL_NOTIFICARI_TICHETE);
+        console.log('Canal tichete noi:', CANAL_TICHETE_NOI);
+        console.log('Canal tichete închise:', CANAL_TICHETE_INCHISE);
+        console.log('Canal Tichet Bot CENTRU-BOT-ETC: NEUTILIZAT');
         console.log('Personalul programării:', CANAL_PROGRAMARI_STAFF);
         console.log('Rol Vice Președinte:', ROLE_VICE_PRESEDINTE);
         console.log('Sistem tichete private: ACTIV');
         console.log('Creare tichete în categoria activă: ACTIV');
         console.log('Mutare tichete în categoria arhivă: ACTIV');
+        console.log('Notificări tichete private: ACTIV');
+        console.log('Notificări tichete noi cu dată și oră: ACTIV');
+        console.log('Notificări tichete închise cu dată și oră: ACTIV');
         console.log('Confirmări automate tichete: ACTIV');
-        console.log('Notificări conducere: ACTIV');
         console.log('Răspunsuri AI Groq: CONFIGURATE');
         console.log('Message Content Intent: ACTIV');
+
     } catch (error) {
         console.error('[EROARE ÎNREGISTRARE COMENZI]', error);
     }
