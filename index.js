@@ -27,10 +27,15 @@ require('dotenv').config();
 const CLIENT_ID = '1583784648276967497';
 const GUILD_ID = '1583092125204218040';
 
-const CANAL_MENIU = '1583367526870679554';
+// ID-URILE CATEGORIILOR DISCORD
+const CATEGORIE_CENTRU_BOT = '1584284278139650068';
+const CATEGORIE_ETC_CRAIOVA_BOT = '1584063532117401600';
+
+// NUMELE CANALELOR DE TESTARE
+const NUME_CANAL_TESTE = '⚙️・teste-comenzi';
+
 const CANAL_BUN_VENIT = '1583092127728935043';
 
-const CANAL_PROGRAMARI = '1583097443740942336';
 const CANAL_PROGRAMARI_STAFF = '1583835709905567824';
 
 const ROLE_VICE_PRESEDINTE = '1583355483958288488';
@@ -121,6 +126,81 @@ function obtineProprietarTichet(canal) {
 }
 
 // ==========================================
+// IDENTIFICARE CANAL TESTARE DIN CATEGORIE
+// ==========================================
+
+async function obtineCanalTestare(guild, categorieId, numeCategorie) {
+    let categorie;
+
+    try {
+        categorie = await guild.channels.fetch(categorieId);
+    } catch (error) {
+        throw new Error(
+            `Nu pot accesa categoria ${numeCategorie} (${categorieId}). ` +
+            `Discord: ${error.message}`
+        );
+    }
+
+    if (!categorie || categorie.type !== ChannelType.GuildCategory) {
+        throw new Error(
+            `ID-ul ${categorieId} nu indică o categorie Discord validă pentru ${numeCategorie}.`
+        );
+    }
+
+    let canale;
+
+    try {
+        canale = await guild.channels.fetch();
+    } catch (error) {
+        throw new Error(
+            `Nu pot încărca lista canalelor din ${numeCategorie}. ` +
+            `Discord: ${error.message}`
+        );
+    }
+
+    const canal = canale.find(item =>
+        item &&
+        item.type === ChannelType.GuildText &&
+        item.parentId === categorieId &&
+        item.name === NUME_CANAL_TESTE
+    );
+
+    if (!canal) {
+        throw new Error(
+            `Nu am găsit canalul text "${NUME_CANAL_TESTE}" ` +
+            `în categoria ${numeCategorie}.`
+        );
+    }
+
+    const permisiuni = canal.permissionsFor(client.user);
+
+    if (!permisiuni) {
+        throw new Error(
+            `Nu pot verifica permisiunile botului în canalul ${canal.name}.`
+        );
+    }
+
+    const necesare = [
+        PermissionFlagsBits.ViewChannel,
+        PermissionFlagsBits.SendMessages,
+        PermissionFlagsBits.EmbedLinks
+    ];
+
+    const lipsa = necesare.filter(
+        permisiune => !permisiuni.has(permisiune)
+    );
+
+    if (lipsa.length > 0) {
+        throw new Error(
+            `Botului îi lipsesc permisiuni în #${canal.name} ` +
+            `din ${numeCategorie}: ${lipsa.join(', ')}`
+        );
+    }
+
+    return canal;
+}
+
+// ==========================================
 // MENIU PRINCIPAL
 // ==========================================
 
@@ -201,7 +281,7 @@ function creeazaPanouProgramari() {
 }
 
 // ==========================================
-// PUBLICARE MENIURI
+// PUBLICARE MENIURI ÎN CANALELE DE TESTARE
 // ==========================================
 
 async function publicaMeniuri(interaction) {
@@ -217,41 +297,75 @@ async function publicaMeniuri(interaction) {
     });
 
     try {
-        const canalMeniu = await client.channels.fetch(CANAL_MENIU);
-        const canalProgramari = await client.channels.fetch(
-            CANAL_PROGRAMARI
+        console.log('[MENIU] Încep identificarea canalelor de testare.');
+
+        const canalCentruBot = await obtineCanalTestare(
+            interaction.guild,
+            CATEGORIE_CENTRU_BOT,
+            'CENTRU-BOT-ETC'
         );
 
-        if (!canalMeniu?.isTextBased()) {
-            throw new Error('Canalul de asistență nu a fost găsit.');
-        }
+        console.log(
+            `[MENIU] Canal CENTRU-BOT-ETC identificat: ${canalCentruBot.id}`
+        );
 
-        if (!canalProgramari?.isTextBased()) {
-            throw new Error('Canalul de programări nu a fost găsit.');
-        }
+        const canalEtcCraiova = await obtineCanalTestare(
+            interaction.guild,
+            CATEGORIE_ETC_CRAIOVA_BOT,
+            'ETC CRAIOVA BOT'
+        );
+
+        console.log(
+            `[MENIU] Canal ETC CRAIOVA BOT identificat: ${canalEtcCraiova.id}`
+        );
 
         const meniu = creeazaMeniuPrincipal();
         const panou = creeazaPanouProgramari();
 
-        await canalMeniu.send({
-            embeds: [meniu.embed],
-            components: [meniu.butoane]
-        });
+        try {
+            await canalCentruBot.send({
+                embeds: [meniu.embed],
+                components: [meniu.butoane]
+            });
 
-        await canalProgramari.send({
-            embeds: [panou.embed],
-            components: [panou.butoane]
-        });
+            console.log('[MENIU] Meniul principal a fost publicat.');
+        } catch (error) {
+            throw new Error(
+                `Eroare la publicarea meniului principal în ` +
+                `#${canalCentruBot.name} (${canalCentruBot.id}): ${error.message}`
+            );
+        }
+
+        try {
+            await canalEtcCraiova.send({
+                embeds: [panou.embed],
+                components: [panou.butoane]
+            });
+
+            console.log('[MENIU] Panoul de programări a fost publicat.');
+        } catch (error) {
+            throw new Error(
+                `Eroare la publicarea panoului de programări în ` +
+                `#${canalEtcCraiova.name} (${canalEtcCraiova.id}): ${error.message}`
+            );
+        }
 
         return interaction.editReply({
-            content: '✅ Meniurile ETC Craiova au fost publicate!'
+            content:
+                '✅ **Testarea meniurilor ETC Craiova a reușit!**\n\n' +
+                `👑 Meniu principal publicat în ${canalCentruBot}.\n` +
+                `📅 Panou programări publicat în ${canalEtcCraiova}.\n\n` +
+                'Această confirmare este vizibilă doar pentru tine.'
         });
+
     } catch (error) {
         console.error('[EROARE PUBLICARE MENIURI]', error);
 
         return interaction.editReply({
             content:
-                '❌ Nu am putut publica meniurile. Verifică permisiunile botului.'
+                '❌ **Publicarea meniurilor a eșuat.**\n\n' +
+                `Detalii: ${error.message}\n\n` +
+                'Verifică mesajul din consola FadeHost pentru diagnosticul complet.'
         });
     }
 }
@@ -558,7 +672,6 @@ async function creeazaTichet(interaction) {
 
     try {
         const guild = interaction.guild;
-        const membru = interaction.member;
 
         const canale = await guild.channels.fetch();
 
@@ -1045,7 +1158,9 @@ client.once(Events.ClientReady, async () => {
         );
 
         console.log('Comanda /meniu a fost înregistrată!');
-        console.log('Programări:', CANAL_PROGRAMARI);
+        console.log('Categoria CENTRU-BOT-ETC:', CATEGORIE_CENTRU_BOT);
+        console.log('Categoria ETC CRAIOVA BOT:', CATEGORIE_ETC_CRAIOVA_BOT);
+        console.log('Canal testare:', NUME_CANAL_TESTE);
         console.log('Personalul programării:', CANAL_PROGRAMARI_STAFF);
         console.log('Rol Vice Președinte:', ROLE_VICE_PRESEDINTE);
         console.log('Sistem tichete private: ACTIV');
