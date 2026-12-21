@@ -187,7 +187,8 @@ let statistici = {
     inchise: 0,
     sterse: 0,
     actualizat: null,
-    mesajIstoricId: null
+    mesajIstoricId: null,
+    mesajIstoricPrivatId: null
 };
 
 let coadaSalvareStatistici = Promise.resolve();
@@ -246,6 +247,128 @@ function normalizeazaNume(nume) {
         .normalize('NFD')
         .replace(/[\u0300-\u036f]/g, '')
         .replace(/[^a-z0-9]/g, '');
+}
+
+// Rolurile umane care pot vedea tichetele individuale.
+// Vicepreședinte nu este inclus aici: rolul este rezervat exclusiv contului botului.
+const DEFINITII_ROLURI_TICHETE = [
+    { nume: 'Client ETC', tip: 'client' },
+    { nume: 'Artist', tip: 'client' },
+    { nume: 'Client fidel', tip: 'client' },
+    { nume: 'Client', tip: 'client' },
+    { nume: 'Membru special', tip: 'client' },
+    { nume: 'Membru', tip: 'client' },
+    { nume: 'Membru verificat A', tip: 'client' },
+    { nume: 'Membru test', tip: 'client' },
+    {
+        nume: 'Manager ETC',
+        tip: 'staff',
+        permisiuni: [
+            PermissionFlagsBits.ViewChannel,
+            PermissionFlagsBits.SendMessages,
+            PermissionFlagsBits.ReadMessageHistory,
+            PermissionFlagsBits.EmbedLinks,
+            PermissionFlagsBits.AttachFiles,
+            PermissionFlagsBits.ManageMessages
+        ]
+    },
+    {
+        nume: 'Administrator',
+        tip: 'staff',
+        permisiuni: [
+            PermissionFlagsBits.ViewChannel,
+            PermissionFlagsBits.SendMessages,
+            PermissionFlagsBits.ReadMessageHistory,
+            PermissionFlagsBits.EmbedLinks,
+            PermissionFlagsBits.AttachFiles,
+            PermissionFlagsBits.ManageMessages,
+            PermissionFlagsBits.ManageChannels
+        ]
+    },
+    {
+        nume: 'Moderator ETC',
+        tip: 'staff',
+        permisiuni: [
+            PermissionFlagsBits.ViewChannel,
+            PermissionFlagsBits.SendMessages,
+            PermissionFlagsBits.ReadMessageHistory,
+            PermissionFlagsBits.EmbedLinks,
+            PermissionFlagsBits.AttachFiles,
+            PermissionFlagsBits.ManageMessages
+        ]
+    },
+    {
+        nume: 'Staff',
+        tip: 'staff',
+        permisiuni: [
+            PermissionFlagsBits.ViewChannel,
+            PermissionFlagsBits.SendMessages,
+            PermissionFlagsBits.ReadMessageHistory,
+            PermissionFlagsBits.EmbedLinks,
+            PermissionFlagsBits.AttachFiles
+        ]
+    }
+];
+
+async function obtineOverwritesRoluriTichete(guild) {
+    await guild.roles.fetch();
+
+    const roluriGasite = DEFINITII_ROLURI_TICHETE.map(definitie => {
+        const rol = guild.roles.cache.find(
+            element => normalizeazaNume(element.name) === normalizeazaNume(definitie.nume)
+        );
+
+        return { definitie, rol };
+    });
+
+    const lipsa = roluriGasite
+        .filter(element => !element.rol)
+        .map(element => element.definitie.nume);
+
+    if (lipsa.length) {
+        throw new Error(
+            'Nu pot crea tichetul în siguranță. Nu am identificat următoarele roluri ETC Craiova: ' +
+            lipsa.join(', ') +
+            '. Verifică denumirile exacte ale rolurilor.'
+        );
+    }
+
+    return roluriGasite.map(({ definitie, rol }) => {
+        if (definitie.tip === 'client') {
+            return {
+                id: rol.id,
+                deny: [PermissionFlagsBits.ViewChannel]
+            };
+        }
+
+        return {
+            id: rol.id,
+            allow: definitie.permisiuni
+        };
+    });
+}
+
+async function poateAdministraTichet(interaction) {
+    if (await arePermisiune(interaction)) return true;
+    if (!interaction.guild) return false;
+
+    try {
+        await interaction.guild.roles.fetch();
+
+        const membru = await interaction.guild.members.fetch(interaction.user.id);
+        const roluriConducere = new Set([
+            normalizeazaNume('Manager ETC'),
+            normalizeazaNume('Administrator'),
+            normalizeazaNume('Moderator ETC')
+        ]);
+
+        return membru.roles.cache.some(rol =>
+            roluriConducere.has(normalizeazaNume(rol.name))
+        );
+    } catch (error) {
+        console.error('[EROARE VERIFICARE ROL CONDUCERE TICHet]', error);
+        return false;
+    }
 }
 
 function obtineGuild() {
@@ -1159,6 +1282,7 @@ async function creeazaTichet(interaction) {
                 id: guild.roles.everyone.id,
                 deny: [PermissionFlagsBits.ViewChannel]
             },
+            ...await obtineOverwritesRoluriTichete(guild),
             {
                 id: interaction.user.id,
                 allow: [
@@ -1198,7 +1322,7 @@ async function creeazaTichet(interaction) {
                 `Salut, ${interaction.user}!\n\n` +
                 'Tichetul tău privat a fost creat.\n\n' +
                 '🤖 Asistentul virtual ETC Craiova te poate ajuta cu întrebări și informații.\n\n' +
-                '👑 Fondatorul poate vedea solicitarea și îți poate răspunde aici.\n\n' +
+                '👑 Fondatorul și echipa autorizată pot vedea solicitarea și îți pot răspunde aici.\n\n' +
                 'Scrie mai jos ce problemă sau întrebare ai.'
             )
             .setFooter({
@@ -1314,12 +1438,12 @@ async function inchideTichet(interaction) {
 
     const proprietarId = obtineProprietarTichet(canal);
     const esteProprietar = interaction.user.id === proprietarId;
-    const esteConducere = await arePermisiune(interaction);
+    const esteConducere = await poateAdministraTichet(interaction);
 
     if (!esteProprietar && !esteConducere) {
         return raspunsPrivat(
             interaction,
-            '⛔ Doar proprietarul tichetului sau Fondatorul îl poate închide.'
+            '⛔ Doar proprietarul tichetului, Fondatorul sau conducerea autorizată îl poate închide.'
         );
     }
 
@@ -1350,7 +1474,7 @@ async function inchideTichet(interaction) {
             .setTitle('🔒 TICHet ÎNCHIS')
             .setDescription(
                 'Acest tichet a fost închis.\n\n' +
-                'Conversația rămâne disponibilă pentru consultare de către client și Fondator.\n\n' +
+                'Conversația rămâne disponibilă pentru consultare de către client, Fondator și echipa autorizată.\n\n' +
                 'Dacă este nevoie de o nouă solicitare, clientul poate deschide un tichet nou.'
             )
             .setTimestamp();
@@ -1641,10 +1765,35 @@ async function actualizeazaMesajStatistici() {
         }
     }
 
-    // Copie de evidență internă în centrul privat.
-    await trimiteInCanalPrivat('istoric', {
-        embeds: [creeazaEmbedStatistici()]
-    }).catch(() => {});
+    // Copia internă este editată, nu republicată la fiecare actualizare.
+    const canalPrivat = await obtineCanalPrivat('istoric');
+
+    if (esteCanalText(canalPrivat)) {
+        try {
+            let mesajPrivat = null;
+
+            if (statistici.mesajIstoricPrivatId) {
+                mesajPrivat = await canalPrivat.messages.fetch(
+                    statistici.mesajIstoricPrivatId
+                ).catch(() => null);
+            }
+
+            if (mesajPrivat) {
+                await mesajPrivat.edit({
+                    embeds: [creeazaEmbedStatistici()]
+                });
+            } else {
+                mesajPrivat = await canalPrivat.send({
+                    embeds: [creeazaEmbedStatistici()]
+                });
+
+                statistici.mesajIstoricPrivatId = mesajPrivat.id;
+                await salveazaStatistici();
+            }
+        } catch (error) {
+            console.error('[EROARE ISTORIC PRIVAT]', error);
+        }
+    }
 }
 
 // ======================================================
@@ -1710,7 +1859,7 @@ async function raspundeCuGroq(canal, mesajClient) {
                             'Nu inventa servicii, prețuri, adrese, program sau reguli. ' +
                             'Dacă nu cunoști un răspuns, spune sincer că vei cere ajutorul Fondatorului ETC Craiova. ' +
                             'Administrarea chatbotului este realizată de Fondator împreună cu botul ETC Craiova. ' +
-                            'Nu inventa un rol separat de Administrator sau Vicepreședinte. ' +
+                            'Rolul de server Vicepreședinte este rezervat exclusiv contului botului ETC Craiova și nu se atribuie clienților sau membrilor. ' +
                             'Nu aproba și nu respinge programări. ' +
                             'Nu pretinde că ai efectuat acțiuni pe care nu le-ai efectuat. ' +
                             'Nu solicita parole, tokenuri sau date bancare. ' +
@@ -2101,7 +2250,7 @@ client.once(Events.ClientReady, async () => {
 
         console.log('[CONFIGURARE] Categoria privată: verificată.');
         console.log('[CONFIGURARE] Categoria publică: păstrată separat.');
-        console.log('[CONFIGURARE] Rol separat Vicepreședinte: eliminat din logica chatbotului.');
+        console.log('[CONFIGURARE] Rol Vicepreședinte: rezervat exclusiv botului ETC Craiova.');
         console.log('[CONFIGURARE] Jurnale private: conectate după numele canalelor.');
         console.log('[CONFIGURARE] Statistici persistente: active.');
         console.log('[CONFIGURARE] Sistem tichete: activ.');
