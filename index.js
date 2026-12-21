@@ -1876,7 +1876,9 @@ async function verificaCanaleProiect() {
         }
     }
 
-    const privateObligatorii = Object.keys(CANALE_CENTRU);
+    // Canalul privat pentru evidența tichetelor nu are încă un ID/nume reconfirmat,
+    // deci rămâne opțional și nu generează alerte false la pornire.
+    const privateObligatorii = Object.keys(CANALE_CENTRU).filter(tip => tip !== 'tichet');
 
     for (const tip of privateObligatorii) {
         const canal = await obtineCanalPrivat(tip);
