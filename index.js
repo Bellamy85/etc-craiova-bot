@@ -1,4 +1,3 @@
-
 const {
     Client,
     GatewayIntentBits,
@@ -34,9 +33,9 @@ const CATEGORIE_CENTRU_BOT = '1584284278139650068';
 const CATEGORIE_ETC_CRAIOVA_BOT = '1584063532117401600';
 
 const CANAL_MENIU = '1583367526870679554';
-const CANAL_BUN_VENIT = '1583092127728935043';
+const CANAL_BUN_VENIT = null; // Dezactivat până la confirmarea ID-ului corect.
 
-const CANAL_PROGRAMARI = '1583097443740942336';
+const CANAL_PROGRAMARI = '1584065489066262548';
 const CANAL_PROGRAMARI_STAFF = '1583835709905567824';
 
 const CANAL_NOTIFICARI_TICHETE = '1584064252896084100';
@@ -44,6 +43,16 @@ const CANAL_TICHETE_NOI = '1584064891789119629';
 const CANAL_TICHETE_INCHISE = '1584065108403822592';
 const CANAL_ISTORIC_TICHETE = '1584329457152434176';
 const CANAL_EVIDENTA_CLIENTI = '1584335827796758581';
+
+// ID-uri confirmate pentru canalele din CENTRU-BOT-ETC.
+const CANALE_CENTRU_ID = {
+    teste: '1584306530197577878',
+    panou: '1584284681082245150',
+    jurnal: '1584285532161052732',
+    program: '1584285596950601808',
+    notificari: '1584285738353295452',
+    istoric: '1584329314487504906'
+};
 
 const GROQ_MODEL = 'openai/gpt-oss-120b';
 
@@ -324,14 +333,33 @@ async function obtineCanalDinCategorie(categorieId, aliasuri) {
 }
 
 async function obtineCanalPrivat(tip) {
-    const aliasuri = CANALE_CENTRU[tip];
+    const guild = obtineGuild();
+    if (!guild) return null;
 
+    const idConfirmat = CANALE_CENTRU_ID[tip];
+
+    if (idConfirmat) {
+        const canal = await obtineCanal(idConfirmat);
+
+        if (
+            esteCanalText(canal) &&
+            canal.parentId === CATEGORIE_CENTRU_BOT
+        ) {
+            return canal;
+        }
+
+        console.warn(
+            `[CANAL PRIVAT] ID-ul configurat pentru "${tip}" nu există sau nu aparține categoriei CENTRU-BOT-ETC.`
+        );
+        return null;
+    }
+
+    // Canalul privat de evidență tichete nu are încă un ID confirmat.
+    // Îl căutăm numai după aliasurile cunoscute, în categoria privată.
+    const aliasuri = CANALE_CENTRU[tip];
     if (!aliasuri) return null;
 
-    return obtineCanalDinCategorie(
-        CATEGORIE_CENTRU_BOT,
-        aliasuri
-    );
+    return obtineCanalDinCategorie(CATEGORIE_CENTRU_BOT, aliasuri);
 }
 
 async function obtineCanalComunitate(tip) {
@@ -451,59 +479,57 @@ async function configureazaAccesCentruPrivat() {
 
     if (!guild || !client.user) return;
 
-    const categorie = await guild.channels.fetch(
-        CATEGORIE_CENTRU_BOT
-    ).catch(() => null);
-
-    if (!categorie || categorie.type !== ChannelType.GuildCategory) {
-        console.error('[CENTRU PRIVAT] Categoria nu a fost găsită.');
-        return;
-    }
-
-    const overwrites = [
-        {
-            id: guild.roles.everyone.id,
-            deny: [PermissionFlagsBits.ViewChannel]
-        },
-        {
-            id: guild.ownerId,
-            allow: OWNER_ONLY
-        },
-        {
-            id: client.user.id,
-            allow: BOT_PRIVATE_PERMISSIONS
-        }
-    ];
-
     try {
-        // Categoria privată este accesibilă doar Fondatorului și botului.
-        await categorie.permissionOverwrites.set(overwrites);
+        const categorie = await guild.channels.fetch(CATEGORIE_CENTRU_BOT).catch(() => null);
 
-        const canale = await guild.channels.fetch();
-
-        for (const canal of canale.values()) {
-            if (!canal || canal.parentId !== CATEGORIE_CENTRU_BOT) {
-                continue;
-            }
-
-            if (canal.type !== ChannelType.GuildText) continue;
-
-            // Canalele existente din centrul privat primesc aceleași drepturi.
-            await canal.permissionOverwrites.set(overwrites);
+        if (!categorie || categorie.type !== ChannelType.GuildCategory) {
+            throw new Error('Categoria CENTRU-BOT-ETC nu a fost găsită.');
         }
 
-        console.log('[CENTRU PRIVAT] Accesul Fondator + bot a fost configurat.');
+        // Preluăm membrii pentru verificarea permisiunilor în cache.
+        const [fondator, membruBot] = await Promise.all([
+            guild.members.fetch(guild.ownerId),
+            guild.members.fetch(client.user.id)
+        ]);
+
+        const permisiuniFondator = categorie.permissionsFor(fondator);
+        const permisiuniBot = categorie.permissionsFor(membruBot);
+
+        const fondatorAreAcces = Boolean(
+            permisiuniFondator?.has(PermissionFlagsBits.ViewChannel) &&
+            permisiuniFondator?.has(PermissionFlagsBits.SendMessages)
+        );
+
+        const botAreAcces = Boolean(
+            permisiuniBot?.has(PermissionFlagsBits.ViewChannel) &&
+            permisiuniBot?.has(PermissionFlagsBits.SendMessages) &&
+            permisiuniBot?.has(PermissionFlagsBits.ManageChannels)
+        );
+
+        if (!fondatorAreAcces || !botAreAcces) {
+            const lipsuri = [];
+            if (!fondatorAreAcces) lipsuri.push('Fondatorul nu are acces complet la categorie.');
+            if (!botAreAcces) lipsuri.push('Botului îi lipsesc permisiuni necesare în categorie.');
+
+            const mesaj = lipsuri.join(' ');
+            console.error('[CENTRU PRIVAT] Verificare permisiuni nereușită:', mesaj);
+            await notificaFondator('⚠️ VERIFICARE ACCES CENTRU PRIVAT', mesaj);
+            return;
+        }
+
+        // IMPORTANT: nu rescriem permissionOverwrites.
+        // Permisiunile categoriei au fost confirmate manual de Fondator.
+        console.log('[CENTRU PRIVAT] Acces verificat. Permisiunile existente au fost păstrate.');
 
         await jurnalizeaza(
-            '🔒 CENTRU-BOT-ETC – ACCES CONFIGURAT',
-            'Accesul categoriei private și al canalelor sale este limitat la Fondator și botul ETC Craiova.'
+            '🔒 CENTRU-BOT-ETC – ACCES VERIFICAT',
+            'Accesul Fondatorului și al botului a fost verificat fără modificarea permisiunilor existente.'
         );
     } catch (error) {
-        console.error('[EROARE CONFIGURARE CENTRU PRIVAT]', error);
-
+        console.error('[EROARE VERIFICARE CENTRU PRIVAT]', error);
         await notificaFondator(
-            '⚠️ EROARE ACCES CENTRU PRIVAT',
-            'Botul nu a putut configura permisiunile categoriei CENTRU-BOT-ETC. Verifică permisiunea Manage Channels și poziția rolului botului.'
+            '⚠️ EROARE VERIFICARE CENTRU PRIVAT',
+            error.message
         );
     }
 }
@@ -1678,7 +1704,7 @@ async function raspundeCuGroq(canal, mesajClient) {
                         role: 'system',
                         content:
                             'Ești asistentul virtual oficial ETC Craiova. ' +
-                            'Răspunzi în limba română, politicos, clar și prietenos. ' +
+                            'Răspunzi în aceeași limbă în care îți scrie clientul (română sau engleză), politicos, clar și prietenos. ' +
                             'Ajuți clienții cu programări, informații și probleme. ' +
                             'Explici cum funcționează tichetele și programările. ' +
                             'Nu inventa servicii, prețuri, adrese, program sau reguli. ' +
@@ -1830,7 +1856,6 @@ async function verificaCanaleProiect() {
 
     const obligatorii = [
         ['Meniu public', CANAL_MENIU],
-        ['Bun venit', CANAL_BUN_VENIT],
         ['Programări public', CANAL_PROGRAMARI],
         ['Programări staff', CANAL_PROGRAMARI_STAFF],
         ['Notificări tichete', CANAL_NOTIFICARI_TICHETE],
@@ -1850,7 +1875,9 @@ async function verificaCanaleProiect() {
         }
     }
 
-    const privateObligatorii = Object.keys(CANALE_CENTRU);
+    // Canalul privat pentru evidența tichetelor nu are încă un ID/nume reconfirmat,
+    // deci rămâne opțional și nu generează alerte false la pornire.
+    const privateObligatorii = Object.keys(CANALE_CENTRU).filter(tip => tip !== 'tichet');
 
     for (const tip of privateObligatorii) {
         const canal = await obtineCanalPrivat(tip);
