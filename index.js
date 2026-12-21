@@ -1,3 +1,4 @@
+
 const {
     Client,
     GatewayIntentBits,
@@ -600,16 +601,20 @@ async function jurnalizeazaTichet(titlu, descriere) {
 async function configureazaAccesCentruPrivat() {
     const guild = obtineGuild();
 
-    if (!guild || !client.user) return;
+    if (!guild || !client.user) {
+        console.error('[CENTRU PRIVAT] Serverul sau botul nu este disponibil.');
+        return false;
+    }
 
     try {
-        const categorie = await guild.channels.fetch(CATEGORIE_CENTRU_BOT).catch(() => null);
+        const categorie = await guild.channels.fetch(
+            CATEGORIE_CENTRU_BOT
+        ).catch(() => null);
 
         if (!categorie || categorie.type !== ChannelType.GuildCategory) {
             throw new Error('Categoria CENTRU-BOT-ETC nu a fost găsită.');
         }
 
-        // Preluăm membrii pentru verificarea permisiunilor în cache.
         const [fondator, membruBot] = await Promise.all([
             guild.members.fetch(guild.ownerId),
             guild.members.fetch(client.user.id)
@@ -618,42 +623,77 @@ async function configureazaAccesCentruPrivat() {
         const permisiuniFondator = categorie.permissionsFor(fondator);
         const permisiuniBot = categorie.permissionsFor(membruBot);
 
-        const fondatorAreAcces = Boolean(
-            permisiuniFondator?.has(PermissionFlagsBits.ViewChannel) &&
-            permisiuniFondator?.has(PermissionFlagsBits.SendMessages)
-        );
+        const permisiuniNecesareFondator = [
+            { nume: 'ViewChannel', flag: PermissionFlagsBits.ViewChannel },
+            { nume: 'SendMessages', flag: PermissionFlagsBits.SendMessages }
+        ];
 
-        const botAreAcces = Boolean(
-            permisiuniBot?.has(PermissionFlagsBits.ViewChannel) &&
-            permisiuniBot?.has(PermissionFlagsBits.SendMessages) &&
-            permisiuniBot?.has(PermissionFlagsBits.ManageChannels)
-        );
+        const permisiuniNecesareBot = [
+            { nume: 'ViewChannel', flag: PermissionFlagsBits.ViewChannel },
+            { nume: 'SendMessages', flag: PermissionFlagsBits.SendMessages },
+            { nume: 'ReadMessageHistory', flag: PermissionFlagsBits.ReadMessageHistory },
+            { nume: 'EmbedLinks', flag: PermissionFlagsBits.EmbedLinks }
+        ];
 
-        if (!fondatorAreAcces || !botAreAcces) {
-            const lipsuri = [];
-            if (!fondatorAreAcces) lipsuri.push('Fondatorul nu are acces complet la categorie.');
-            if (!botAreAcces) lipsuri.push('Botului îi lipsesc permisiuni necesare în categorie.');
+        const lipsuriFondator = permisiuniNecesareFondator
+            .filter(p => !permisiuniFondator?.has(p.flag))
+            .map(p => p.nume);
 
-            const mesaj = lipsuri.join(' ');
-            console.error('[CENTRU PRIVAT] Verificare permisiuni nereușită:', mesaj);
-            await notificaFondator('⚠️ VERIFICARE ACCES CENTRU PRIVAT', mesaj);
-            return;
+        const lipsuriBot = permisiuniNecesareBot
+            .filter(p => !permisiuniBot?.has(p.flag))
+            .map(p => p.nume);
+
+        if (lipsuriFondator.length || lipsuriBot.length) {
+            const mesaje = [];
+
+            if (lipsuriFondator.length) {
+                mesaje.push(
+                    `Permisiuni lipsă pentru Fondator: ${lipsuriFondator.join(', ')}.`
+                );
+            }
+
+            if (lipsuriBot.length) {
+                mesaje.push(
+                    `Permisiuni lipsă pentru bot: ${lipsuriBot.join(', ')}.`
+                );
+            }
+
+            const descriere = mesaje.join('\n');
+
+            console.error(
+                '[CENTRU PRIVAT] Verificare nereușită:',
+                descriere
+            );
+
+            await notificaFondator(
+                '⚠️ VERIFICARE ACCES CENTRU PRIVAT',
+                descriere
+            );
+
+            return false;
         }
 
         // IMPORTANT: nu rescriem permissionOverwrites.
-        // Permisiunile categoriei au fost confirmate manual de Fondator.
-        console.log('[CENTRU PRIVAT] Acces verificat. Permisiunile existente au fost păstrate.');
+        // Permisiunile categoriei existente sunt păstrate.
+        console.log(
+            '[CENTRU PRIVAT] Acces verificat. Permisiunile existente au fost păstrate.'
+        );
 
         await jurnalizeaza(
             '🔒 CENTRU-BOT-ETC – ACCES VERIFICAT',
-            'Accesul Fondatorului și al botului a fost verificat fără modificarea permisiunilor existente.'
+            'Accesul Fondatorului și al botului a fost verificat. Nu au fost modificate permisiunile existente.'
         );
+
+        return true;
     } catch (error) {
         console.error('[EROARE VERIFICARE CENTRU PRIVAT]', error);
+
         await notificaFondator(
             '⚠️ EROARE VERIFICARE CENTRU PRIVAT',
             error.message
         );
+
+        return false;
     }
 }
 
@@ -2233,7 +2273,7 @@ client.once(Events.ClientReady, async () => {
             throw new Error('Serverul ETC Craiova nu a fost găsit.');
         }
 
-        await configureazaAccesCentruPrivat();
+        const centruPrivatVerificat = await configureazaAccesCentruPrivat();
 
         await verificaCanaleProiect();
 
@@ -2248,7 +2288,12 @@ client.once(Events.ClientReady, async () => {
             embeds: [creeazaPanouIntern()]
         }).catch(() => {});
 
-        console.log('[CONFIGURARE] Categoria privată: verificată.');
+        console.log(
+            centruPrivatVerificat
+                ? '[CONFIGURARE] Categoria privată: verificată cu succes.'
+                : '[CONFIGURARE] Categoria privată: verificarea a identificat probleme. Verifică mesajele de mai sus.'
+        );
+
         console.log('[CONFIGURARE] Categoria publică: păstrată separat.');
         console.log('[CONFIGURARE] Rol Vicepreședinte: rezervat exclusiv botului ETC Craiova.');
         console.log('[CONFIGURARE] Jurnale private: conectate după numele canalelor.');
