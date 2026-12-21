@@ -176,7 +176,27 @@ const comenzi = [
     new SlashCommandBuilder()
         .setName('meniu')
         .setDescription('Publică meniurile oficiale ETC Craiova.')
+        .toJSON(),
+
+    new SlashCommandBuilder()
+        .setName('servicii')
+        .setDescription('Afișează catalogul de servicii ETC Craiova.')
         .toJSON()
+];
+
+// Catalog inițial orientativ; disponibilitatea serviciilor se confirmă la solicitare.
+const SERVICII_ETC = [
+    { id: 'consultatie', nume: 'Consultație', categorie: 'Consultanță', descriere: 'Discutăm ideea, zona, dimensiunea și stilul dorit înainte de stabilirea unei programări.' },
+    { id: 'design_personalizat', nume: 'Design personalizat', categorie: 'Design', descriere: 'Conceperea sau adaptarea unui model în funcție de ideea și preferințele clientului.' },
+    { id: 'tatuaj_mic', nume: 'Tatuaj mic', categorie: 'Tatuaje', descriere: 'Modele de dimensiuni mici. Complexitatea și zona se stabilesc la consultație.' },
+    { id: 'tatuaj_mediu', nume: 'Tatuaj mediu', categorie: 'Tatuaje', descriere: 'Tatuaje de dimensiune medie, realizate după un model ales sau personalizat.' },
+    { id: 'tatuaj_mare', nume: 'Tatuaj mare', categorie: 'Tatuaje', descriere: 'Proiecte de dimensiuni mari, care pot necesita mai multe ședințe.' },
+    { id: 'black_grey', nume: 'Black & Grey', categorie: 'Stiluri', descriere: 'Modele realizate în tonuri de negru și gri, cu umbre și contraste.' },
+    { id: 'color', nume: 'Tatuaj color', categorie: 'Stiluri', descriere: 'Modele care folosesc culori; paleta și rezultatul dorit se discută înainte.' },
+    { id: 'lettering', nume: 'Scris / Lettering', categorie: 'Stiluri', descriere: 'Cuvinte, nume, date sau texte realizate în stilul și fontul ales.' },
+    { id: 'cover_up', nume: 'Cover-up', categorie: 'Transformare tatuaj', descriere: 'Evaluarea unui tatuaj existent și propunerea unei variante de acoperire sau transformare.' },
+    { id: 'retus', nume: 'Retuș tatuaj', categorie: 'Întreținere', descriere: 'Evaluarea unui tatuaj existent pentru a vedea dacă și ce retușuri sunt potrivite.' },
+    { id: 'ingrijire', nume: 'Recomandări de îngrijire', categorie: 'Îngrijire', descriere: 'Informații generale despre îngrijirea tatuajului după realizare.' }
 ];
 
 // ======================================================
@@ -628,6 +648,80 @@ function creeazaMeniuPrincipal() {
     );
 
     return { embed, butoane };
+}
+
+// ======================================================
+// CATALOG SERVICII – ETC CRAIOVA
+// ======================================================
+
+function creeazaCatalogServicii() {
+    const embed = new EmbedBuilder()
+        .setColor(0xD4AF37)
+        .setTitle('📋 CATALOG OFICIAL DE SERVICII – ETC CRAIOVA')
+        .setDescription(
+            'Alege serviciul apăsând butonul cu același nume de sub catalog.\\n' +
+            'Catalog inițial orientativ. Disponibilitatea și detaliile se confirmă la solicitare.\\n' +
+            'Prețurile nu sunt afișate până când nu sunt stabilite.'
+        )
+        .setFooter({ text: 'ETC Craiova • Catalog de servicii' });
+
+    for (const [index, serviciu] of SERVICII_ETC.entries()) {
+        embed.addFields({
+            name: `${String(index + 1).padStart(2, '0')}. ${serviciu.nume}`,
+            value: `**Categorie:** ${serviciu.categorie}\\n${serviciu.descriere}`,
+            inline: false
+        });
+    }
+
+    const randuriButoane = [];
+    for (let index = 0; index < SERVICII_ETC.length; index += 5) {
+        const rand = new ActionRowBuilder();
+        for (const serviciu of SERVICII_ETC.slice(index, index + 5)) {
+            rand.addComponents(
+                new ButtonBuilder()
+                    .setCustomId(`etc_serviciu_${serviciu.id}`)
+                    .setLabel(serviciu.nume)
+                    .setStyle(ButtonStyle.Secondary)
+            );
+        }
+        randuriButoane.push(rand);
+    }
+
+    return { embeds: [embed], components: randuriButoane };
+}
+
+async function afiseazaDetaliiServiciu(interaction) {
+    const idServiciu = interaction.customId.replace('etc_serviciu_', '');
+    const serviciu = SERVICII_ETC.find(item => item.id === idServiciu);
+
+    if (!serviciu) {
+        return raspunsPrivat(interaction, 'Acest serviciu nu mai este disponibil în catalog. Redeschide comanda /servicii.');
+    }
+
+    const embed = new EmbedBuilder()
+        .setColor(0xD4AF37)
+        .setTitle(`✨ ${serviciu.nume}`)
+        .setDescription(serviciu.descriere)
+        .addFields(
+            { name: 'Categorie', value: serviciu.categorie, inline: true },
+            { name: 'Preț', value: 'Se comunică după evaluarea solicitării.', inline: true },
+            { name: 'Următorul pas', value: 'Pentru disponibilitate și detalii, poți solicita o programare.' }
+        )
+        .setFooter({ text: 'ETC Craiova • Informații despre servicii' });
+
+    const rand = new ActionRowBuilder().addComponents(
+        new ButtonBuilder()
+            .setCustomId('etc_programari')
+            .setLabel('Solicită o programare')
+            .setEmoji('📅')
+            .setStyle(ButtonStyle.Success)
+    );
+
+    return interaction.reply({
+        embeds: [embed],
+        components: [rand],
+        flags: MessageFlags.Ephemeral
+    });
 }
 
 // ======================================================
@@ -2012,6 +2106,13 @@ client.on(Events.InteractionCreate, async interaction => {
             if (interaction.commandName === 'meniu') {
                 return await publicaMeniuri(interaction);
             }
+
+            if (interaction.commandName === 'servicii') {
+                if (!interaction.guild || interaction.guild.id !== GUILD_ID) {
+                    return raspunsPrivat(interaction, 'Această comandă nu este disponibilă pe acest server.');
+                }
+                return interaction.reply(creeazaCatalogServicii());
+            }
         }
 
         // ----------------------------------------------
@@ -2061,6 +2162,10 @@ client.on(Events.InteractionCreate, async interaction => {
                     'Pentru asistență, deschide un tichet privat. ' +
                     'Asistentul virtual te poate ajuta cu întrebări, iar Fondatorul poate interveni direct în tichet.'
                 );
+            }
+
+            if (interaction.customId.startsWith('etc_serviciu_')) {
+                return await afiseazaDetaliiServiciu(interaction);
             }
 
             if (interaction.customId.startsWith('etc_aproba_')) {
@@ -2158,7 +2263,7 @@ client.once(Events.ClientReady, async () => {
             { body: comenzi }
         );
 
-        console.log('[COMENZI] /meniu a fost înregistrată.');
+        console.log('[COMENZI] /meniu și /servicii au fost înregistrate pentru aplicația ETC Craiova.');
 
         const guild = obtineGuild();
 
