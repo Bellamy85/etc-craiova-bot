@@ -21,6 +21,7 @@ const {
 
 const fs = require('node:fs/promises');
 const path = require('node:path');
+const { fork } = require('node:child_process');
 require('dotenv').config();
 
 // ======================================================
@@ -2313,4 +2314,53 @@ client.once(Events.ClientReady, async () => {
 // CONECTARE
 // ======================================================
 
-client.login(process.env.DISCORD_TOKEN);
+// ======================================================
+// GAZDUIRE COMUNĂ — ETC ARCHITECT
+// ETC Craiova rămâne clientul principal; Architect rulează separat,
+// ca proces copil, cu token și variabile proprii.
+// ======================================================
+
+function pornesteETCArchitect() {
+    const tokenArchitect = process.env.ARCHITECT_DISCORD_TOKEN;
+
+    if (!tokenArchitect) {
+        console.log('[GAZDUIRE COMUNĂ] ETC Architect nu pornește încă: lipsește ARCHITECT_DISCORD_TOKEN.');
+        return;
+    }
+
+    const architectPath = path.join(__dirname, 'bots', 'etc-architect', 'src', 'index.js');
+    const architectEnv = {
+        ...process.env,
+        DISCORD_TOKEN: tokenArchitect,
+        DISCORD_CLIENT_ID: process.env.ARCHITECT_DISCORD_CLIENT_ID || '1585273896309882923',
+        DISCORD_GUILD_ID: process.env.ARCHITECT_DISCORD_GUILD_ID || '1583092125204218040',
+        DISCORD_OWNER_ID: process.env.ARCHITECT_DISCORD_OWNER_ID || '1433505168712012017'
+    };
+
+    console.log('[GAZDUIRE COMUNĂ] Pornesc ETC Architect ca proces separat.');
+    const architectProcess = fork(architectPath, [], {
+        cwd: __dirname,
+        env: architectEnv,
+        stdio: 'inherit'
+    });
+
+    architectProcess.on('error', error => {
+        console.error('[ETC ARCHITECT] Eroare la pornirea procesului:', error);
+    });
+
+    architectProcess.on('exit', (code, signal) => {
+        console.error(`[ETC ARCHITECT] Proces închis (cod=${code}, semnal=${signal || 'niciunul'}). Reîncerc în 15 secunde.`);
+        const retry = setTimeout(pornesteETCArchitect, 15000);
+        if (typeof retry.unref === 'function') retry.unref();
+    });
+}
+
+client.login(process.env.DISCORD_TOKEN)
+    .then(() => {
+        console.log('[GAZDUIRE COMUNĂ] ETC Craiova este conectat; verific pornirea celorlalți boți configurați.');
+        pornesteETCArchitect();
+    })
+    .catch(error => {
+        console.error('[EROARE AUTENTIFICARE ETC CRAIOVA]', error);
+        process.exit(1);
+    });
