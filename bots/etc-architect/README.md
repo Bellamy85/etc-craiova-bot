@@ -1,0 +1,33 @@
+# ETC Architect — găzduire comună ETC
+
+ETC Architect este un bot Discord separat, găzduit împreună cu ETC Craiova în aceeași aplicație Node.js FadeHost, dar rulează ca proces separat și folosește propriul token.
+
+## Variabile private FadeHost
+Adaugă următoarele variabile în setările aplicației existente ETC Craiova:
+
+- `ARCHITECT_DISCORD_TOKEN` — tokenul botului ETC Architect.
+- `ARCHITECT_DISCORD_CLIENT_ID=1585273896309882923`
+- `ARCHITECT_DISCORD_GUILD_ID=1583092125204218040`
+- `ARCHITECT_DISCORD_OWNER_ID=1433505168712012017`
+
+Tokenul se introduce numai în panoul privat FadeHost. Nu îl trimite în chat și nu îl salva în GitHub.
+
+## Cum funcționează
+- ETC Craiova pornește normal cu `DISCORD_TOKEN`.
+- După conectarea ETC Craiova, gazda pornește separat `bots/etc-architect/src/index.js`.
+- Architect primește propriile variabile Discord, fără să schimbe tokenul ETC Craiova.
+- Dacă tokenul Architect lipsește, ETC Craiova continuă să funcționeze.
+- Dacă procesul Architect se închide, se încearcă repornirea după 15 secunde.
+
+## Comenzi
+- `/architect status`
+- `/architect ajutor`
+- `/architect importa`
+- `/architect previzualizeaza`
+- `/architect aplica`
+- `/architect audit`
+
+Numai Fondatorul cu ID-ul configurat poate folosi comenzile. Nu se șterg automat canale, categorii sau roluri. Nu folosi planuri JSON până nu verificăm permisiunile și ierarhia rolului Architect.
+
+## Activare
+Această integrare este pregătită pe o ramură GitHub separată. Nu schimba ramura aplicației FadeHost și nu porni redeploy până când variabilele private nu sunt adăugate și confirmate.
