@@ -2320,7 +2320,17 @@ client.once(Events.ClientReady, async () => {
 // ca proces copil, cu token și variabile proprii.
 // ======================================================
 
+let architectProcess = null;
+let architectRestartTimer = null;
+let architectShuttingDown = false;
+
 function pornesteETCArchitect() {
+    if (architectShuttingDown) return;
+    if (architectProcess && architectProcess.exitCode === null && architectProcess.signalCode === null && !architectProcess.killed) {
+        console.log('[GAZDUIRE COMUNĂ] ETC Architect rulează deja; evit pornirea duplicată.');
+        return;
+    }
+
     const tokenArchitect = process.env.ARCHITECT_DISCORD_TOKEN;
 
     if (!tokenArchitect) {
@@ -2338,22 +2348,47 @@ function pornesteETCArchitect() {
     };
 
     console.log('[GAZDUIRE COMUNĂ] Pornesc ETC Architect ca proces separat.');
-    const architectProcess = fork(architectPath, [], {
+    console.log('[GAZDUIRE COMUNĂ] Pornesc ETC Architect ca proces separat.');
+    architectProcess = fork(architectPath, [], {
         cwd: __dirname,
         env: architectEnv,
         stdio: 'inherit'
     });
 
-    architectProcess.on('error', error => {
+    const currentProcess = architectProcess;
+    currentProcess.on('error', error => {
         console.error('[ETC ARCHITECT] Eroare la pornirea procesului:', error);
     });
 
-    architectProcess.on('exit', (code, signal) => {
-        console.error(`[ETC ARCHITECT] Proces închis (cod=${code}, semnal=${signal || 'niciunul'}). Reîncerc în 15 secunde.`);
-        const retry = setTimeout(pornesteETCArchitect, 15000);
-        if (typeof retry.unref === 'function') retry.unref();
+    currentProcess.on('exit', (code, signal) => {
+        if (architectProcess === currentProcess) architectProcess = null;
+        console.error(`[ETC ARCHITECT] Proces închis (cod=${code}, semnal=${signal || 'niciunul'}).`);
+        if (architectShuttingDown) return;
+
+        console.error('[ETC ARCHITECT] Reîncerc pornirea în 15 secunde.');
+        architectRestartTimer = setTimeout(pornesteETCArchitect, 15000);
+        if (typeof architectRestartTimer.unref === 'function') architectRestartTimer.unref();
     });
 }
+
+function opresteGazduireaComuna(signal) {
+    if (architectShuttingDown) return;
+    architectShuttingDown = true;
+
+    if (architectRestartTimer) {
+        clearTimeout(architectRestartTimer);
+        architectRestartTimer = null;
+    }
+
+    console.log(`[GAZDUIRE COMUNĂ] Oprire controlată la semnalul ${signal}.`);
+    if (architectProcess && !architectProcess.killed) {
+        architectProcess.kill(signal);
+    }
+    client.destroy();
+}
+
+process.once('SIGINT', () => opresteGazduireaComuna('SIGINT'));
+process.once('SIGTERM', () => opresteGazduireaComuna('SIGTERM'));
 
 client.login(process.env.DISCORD_TOKEN)
     .then(() => {
