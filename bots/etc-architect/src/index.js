@@ -150,13 +150,64 @@ async function applyOverwrites(channel, guild, list, reason) {
 async function executePlan(guild, data, actorId) {
     await guild.roles.fetch();
     await guild.channels.fetch();
+
+    // Verificări fără modificări: evităm pornirea unei configurări care va eșua previzibil.
+    const botMember = await guild.members.fetchMe();
+    if (data.roles.length && !botMember.permissions.has(FLAGS.ManageRoles)) {
+        throw new Error("Preverificare eșuată: botului îi lipsește permisiunea Manage Roles.");
+    }
+    if ((data.categories.length || data.channels.length) && !botMember.permissions.has(FLAGS.ManageChannels)) {
+        throw new Error("Preverificare eșuată: botului îi lipsește permisiunea Manage Channels.");
+    }
+
+    const plannedRoleNames = new Set(data.roles.map(item => item.name));
+    const plannedCategoryNames = new Set(data.categories.map(item => item.name));
+
+    for (const item of data.roles) {
+        const existing = guild.roles.cache.find(role => role.name === item.name);
+        if (existing && data.updateExisting && !existing.editable) {
+            throw new Error("Preverificare eșuată: rolul \"" + item.name + "\" nu poate fi administrat de bot. Verifică ierarhia rolurilor.");
+        }
+    }
+
+    for (const item of data.categories) {
+        const existing = guild.channels.cache.find(channel => channel.type === ChannelType.GuildCategory && channel.name === item.name);
+        if (existing && data.updateExisting && !existing.manageable) {
+            throw new Error("Preverificare eșuată: categoria \"" + item.name + "\" nu poate fi administrată de bot.");
+        }
+        for (const overwrite of item.overwrites || []) {
+            if (overwrite.target.type === "role" && !findRole(guild, overwrite.target) &&
+                !(overwrite.target.name && plannedRoleNames.has(overwrite.target.name))) {
+                throw new Error("Preverificare eșuată: rolul din permisiunile categoriei \"" + item.name + "\" nu există și nu este creat în acest plan.");
+            }
+        }
+    }
+
+    for (const item of data.channels) {
+        const existing = guild.channels.cache.find(channel => channel.name === item.name && channel.type === CHANNEL_TYPES[item.type]);
+        if (existing && data.updateExisting && !existing.manageable) {
+            throw new Error("Preverificare eșuată: canalul \"" + item.name + "\" nu poate fi administrat de bot.");
+        }
+        if (item.category && !plannedCategoryNames.has(item.category)) {
+            const parent = guild.channels.cache.get(item.category);
+            if (!parent || parent.type !== ChannelType.GuildCategory) {
+                throw new Error("Preverificare eșuată: categoria \"" + item.category + "\" nu există. Folosește numele unei categorii incluse în plan sau ID-ul unei categorii existente.");
+            }
+        }
+        for (const overwrite of item.overwrites || []) {
+            if (overwrite.target.type === "role" && !findRole(guild, overwrite.target) &&
+                !(overwrite.target.name && plannedRoleNames.has(overwrite.target.name))) {
+                throw new Error("Preverificare eșuată: rolul din permisiunile canalului \"" + item.name + "\" nu există și nu este creat în acest plan.");
+            }
+        }
+    }
+
     const reason = "ETC Architect — aprobat de Fondator " + actorId;
     const report = {
         createdRoles: [], updatedRoles: [], keptRoles: [],
         createdCategories: [], updatedCategories: [], keptCategories: [],
         createdChannels: [], updatedChannels: [], keptChannels: [], warnings: []
     };
-    const botMember = await guild.members.fetchMe();
     const maxPosition = botMember.roles.highest.position - 1;
     const categoryMap = new Map();
 
