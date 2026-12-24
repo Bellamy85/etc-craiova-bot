@@ -18,6 +18,8 @@ Tokenul se introduce numai în panoul privat FadeHost. Nu îl trimite în chat �
 - Architect primește propriile variabile Discord, fără să schimbe tokenul ETC Craiova.
 - Dacă tokenul Architect lipsește, ETC Craiova continuă să funcționeze.
 - Dacă procesul Architect se închide, se încearcă repornirea după 15 secunde.
+- La oprirea aplicației (SIGINT/SIGTERM), procesul copil este închis controlat; se evită pornirea duplicată.
+- Înainte de aplicarea unui plan, botul verifică permisiunile, ierarhia rolurilor și referințele către roluri/categorii.
 
 ## Comenzi
 - `/architect status`
