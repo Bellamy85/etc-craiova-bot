@@ -1,6 +1,6 @@
 # ETC Architect — Index proiect
 
-**Versiune:** 0.3.0  
+**Versiune:** 0.4.0  
 **Application ID:** 1585273896309882923  
 **Server:** Evermore Tattoo Craiova  
 **Guild ID:** 1583092125204218040  
@@ -23,6 +23,8 @@
 - Păstrează elementele existente implicit.
 - Pozițiile rolurilor existente nu se modifică fără `updateExisting: true`.
 - Planul și aprobarea rămân în memoria procesului și trebuie reimportate după restart.
+- Înainte de modificări, verifică permisiunile botului, ierarhia rolurilor și dacă elementele existente pot fi administrate.
+- Verifică existența rolurilor și categoriilor folosite în permisiuni și referințele către categoriile canalelor.
 
 ## Găzduire comună
 Architect rulează ca proces copil separat în aplicația FadeHost ETC Craiova. Folosește variabilele `ARCHITECT_*`, mapate în proces la variabilele `DISCORD_*` așteptate de cod. Tokenul nu se salvează în repository.
