@@ -1,6 +1,6 @@
 # ETC Craiova — Index proiect și găzduire comună
 
-**Versiune:** 1.1.0  
+**Versiune:** 1.2.0  
 **Aplicație FadeHost existentă:** ETC Craiova — Node.js Starter  
 **Repository:** `Bellamy85/etc-craiova-bot`  
 **Ramură de integrare:** `feature/etc-shared-hosting-architect-2026-12-23`
@@ -25,6 +25,9 @@ Nu se copiază tokenurile în GitHub sau în conversații. Tokenul ETC Craiova n
 - Architect rulează într-un proces copil Node.js separat, cu variabile de mediu distincte.
 - Dacă Architect se închide neașteptat, gazda încearcă repornirea după 15 secunde.
 - Lipsa tokenului Architect nu oprește ETC Craiova.
+- La SIGINT/SIGTERM, procesul Architect este oprit controlat și temporizatorul de repornire este anulat.
+- Se previne pornirea duplicată a procesului Architect.
+- Înainte de aplicarea unui plan, Architect verifică permisiunile Manage Roles/Manage Channels, ierarhia rolurilor, administrabilitatea elementelor existente și referințele către roluri/categorii.
 - Nu se acordă permisiunea Discord Administrator.
 - Nu se aplică automat niciun plan de roluri/canale; comenzile Architect cer aprobarea explicită a Fondatorului.
 
