@@ -155,9 +155,10 @@ async function inspectGuild(guild) {
     for (const role of sortedRoles) {
         if (role.id === guild.id) continue;
         const risk = getRiskPermissions(role);
-        if (role.permissions.has(FLAGS.Administrator) && role.id !== "1583136575179460638") {
+        const isFounderRole = role.id === "1583136575179460638";
+        if (!isFounderRole && role.permissions.has(FLAGS.Administrator)) {
             findings.push("CRITIC: rolul „" + role.name + "” are Administrator (ID " + role.id + ").");
-        } else if (risk.length) {
+        } else if (!isFounderRole && risk.length) {
             findings.push("RIDICAT: rolul „" + role.name + "” are: " + risk.join(", ") + ".");
         }
         if (PROTECTED_ROLE_IDS.has(role.id)) {
