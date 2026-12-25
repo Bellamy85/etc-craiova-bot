@@ -166,10 +166,25 @@ async function inspectGuild(guild) {
     }
 
     const guardianHighestRole = me.roles.highest;
-    for (const role of sortedRoles) {
-        if (role.id === guild.id || role.id === guardianHighestRole.id) continue;
-        if (role.position >= guardianHighestRole.position) {
-            findings.push("Ierarhie: Guardian nu poate administra rolul „" + role.name + "” (este la acelasi nivel sau deasupra rolului botului).");
+    if (!me.roles.cache.has("1584754069921079338")) {
+        findings.push("CONFIGURARE: membrul bot ETC Guardian nu are rolul ETC Guardian configurat.");
+    }
+    const expectedHierarchy = [
+        { id: "1583136575179460638", label: "Fondator", relation: "above" },
+        { id: "1583355483958288488", label: "Vicepresedinte", relation: "above" },
+        { id: "1583790789052338218", label: "ETC Craiova", relation: "above" },
+        { id: "1585281467884507300", label: "ETC Architect", relation: "below" }
+    ];
+    for (const expected of expectedHierarchy) {
+        const role = roles.get(expected.id);
+        if (!role) {
+            findings.push("CONFIGURARE: rolul protejat " + expected.label + " nu a fost gasit (ID " + expected.id + ").");
+            continue;
+        }
+        const comparison = role.comparePositionTo(guardianHighestRole);
+        const valid = expected.relation === "above" ? comparison > 0 : comparison < 0;
+        if (!valid) {
+            findings.push("IERARHIE: rolul " + expected.label + " nu se afla in pozitia asteptata fata de ETC Guardian.");
         }
     }
 
