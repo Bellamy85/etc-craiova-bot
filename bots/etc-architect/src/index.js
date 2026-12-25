@@ -50,6 +50,18 @@ if (!Number.isFinite(APPROVAL_MS) || APPROVAL_MS < 60000) {
 const DATA_DIR = path.join(__dirname, "data");
 const STATE_FILE = path.join(DATA_DIR, "architect-state.json");
 
+// Canalul privat pentru jurnalul automat ETC Architect.
+const NOTIFICATION_CHANNEL_ID =
+    process.env.ARCHITECT_NOTIFICATION_CHANNEL_ID || "1586052663097696337";
+
+// Inspectie automata doar in citire: la pornire si apoi la fiecare 6 ore.
+const AUTO_SCAN_INTERVAL_HOURS = Math.max(
+    1,
+    Number(process.env.ARCHITECT_SCAN_INTERVAL_HOURS || 6)
+);
+const AUTO_SCAN_INTERVAL_MS = AUTO_SCAN_INTERVAL_HOURS * 60 * 60 * 1000;
+let automaticInspectionRunning = false;
+
 const CHANNEL_TYPES = {
     text: ChannelType.GuildText,
     voice: ChannelType.GuildVoice,
@@ -107,6 +119,35 @@ function formatDate(value) {
 function addHistory(action, details = {}) {
     state.history.unshift({ at: nowIso(), action, details });
     state.history = state.history.slice(0, 100);
+}
+
+async function notifyChannel(content, attachmentText = null, fileName = "etc-architect-raport.txt") {
+    try {
+        const channel = await client.channels.fetch(NOTIFICATION_CHANNEL_ID);
+
+        if (!channel || !channel.isTextBased() || typeof channel.send !== "function") {
+            throw new Error("ID-ul configurat nu indica un canal text accesibil.");
+        }
+
+        const files = [];
+        if (attachmentText !== null) {
+            files.push(new AttachmentBuilder(Buffer.from(String(attachmentText), "utf8"), {
+                name: fileName
+            }));
+        }
+
+        await channel.send({
+            content: String(content).slice(0, 1900),
+            files,
+            allowedMentions: { parse: [] }
+        });
+
+        console.log("[NOTIFICARI] Activitate publicata in canalul " + NOTIFICATION_CHANNEL_ID + ".");
+        return true;
+    } catch (error) {
+        console.error("[NOTIFICARI] Nu am putut publica in canalul " + NOTIFICATION_CHANNEL_ID + ":", error.message);
+        return false;
+    }
 }
 
 async function saveState() {
@@ -309,6 +350,70 @@ async function collectInspection(guild) {
     };
 }
 
+async function runAutomaticInspection(guild, reason) {
+    if (automaticInspectionRunning) {
+        console.log("[MONITORIZARE] Inspectia automata precedenta este inca in curs; runda a fost omisa.");
+        return;
+    }
+
+    automaticInspectionRunning = true;
+
+    try {
+        const result = await collectInspection(guild);
+
+        state.lastReport = {
+            at: result.at,
+            text: result.text,
+            counts: result.counts,
+            warnings: result.warnings
+        };
+        state.lastInspectionAt = result.at;
+
+        addHistory(
+            reason === "pornire" ? "inspectie_automata_la_pornire" : "inspectie_automata_periodica",
+            {
+                counts: result.counts,
+                warnings: result.warnings.length,
+                channelId: NOTIFICATION_CHANNEL_ID
+            }
+        );
+        await saveState();
+
+        const heading = reason === "pornire"
+            ? "🟢 ETC ARCHITECT — PORNIT SI INSPECTIE INITIALA"
+            : "🔎 ETC ARCHITECT — INSPECTIE AUTOMATA PERIODICA";
+
+        const summary =
+            heading + "\n" +
+            "Server: " + guild.name + "\n" +
+            "Roluri: " + result.counts.roles +
+            " | Categorii: " + result.counts.categories +
+            " | Canale: " + result.counts.channels + "\n" +
+            "Constatari automate: " + result.warnings.length + "\n" +
+            "Data: " + formatDate(result.at) + "\n" +
+            "Inspectia este doar in citire. Nu s-au modificat roluri, canale sau permisiuni.";
+
+        await notifyChannel(
+            summary,
+            result.text,
+            reason === "pornire"
+                ? "etc-architect-inspectie-initiala.txt"
+                : "etc-architect-inspectie-periodica.txt"
+        );
+
+        console.log("[MONITORIZARE] Inspectia " + reason + " s-a incheiat. Constatari: " + result.warnings.length + ".");
+    } catch (error) {
+        console.error("[MONITORIZARE] Inspectia automata a esuat:", error);
+        await notifyChannel(
+            "⚠️ ETC ARCHITECT — INSPECTIA AUTOMATA A ESUAT\nServer: " + guild.name +
+            "\nMotiv: " + (error.message || "Eroare necunoscuta.") +
+            "\nNu s-a incercat nicio modificare."
+        );
+    } finally {
+        automaticInspectionRunning = false;
+    }
+}
+
 function rolesReport(guild) {
     const roles = [...guild.roles.cache.values()].sort((a, b) => b.position - a.position);
     const lines = ["ROLURI — " + guild.name, "Total: " + roles.length, ""];
@@ -499,6 +604,13 @@ async function applyOverwrites(channel, guild, list, reason) {
         for (const name of item.allow) values[name] = true;
         for (const name of item.deny) values[name] = false;
         await channel.permissionOverwrites.edit(targetId, values, { reason });
+        await notifyChannel(
+            "🔐 ETC Architect — permisiuni actualizate\n" +
+            "Element: " + channel.name + " (" + channel.id + ")\n" +
+            "Tinta: " + (item.target.name || item.target.id) + "\n" +
+            "ALLOW: " + (item.allow.join(", ") || "nimic") + "\n" +
+            "DENY: " + (item.deny.join(", ") || "nimic")
+        );
     }
 }
 
@@ -582,9 +694,11 @@ async function executePlan(guild, data, actorId) {
         if (isNew) {
             role = await guild.roles.create({ ...options, reason });
             report.createdRoles.push(item.name);
+            await notifyChannel("🆕 ETC Architect — rol creat\nRol: " + role.name + "\nID: " + role.id);
         } else if (data.updateExisting) {
             await role.edit(options, reason);
             report.updatedRoles.push(item.name);
+            await notifyChannel("✏️ ETC Architect — rol actualizat\nRol: " + role.name + "\nID: " + role.id + "\nCampuri modificate: " + Object.keys(options).join(", "));
         } else {
             report.keptRoles.push(item.name);
         }
@@ -606,8 +720,10 @@ async function executePlan(guild, data, actorId) {
         if (isNew) {
             category = await guild.channels.create({ name: item.name, type: ChannelType.GuildCategory, reason });
             report.createdCategories.push(item.name);
+            await notifyChannel("🆕 ETC Architect — categorie creata\nCategorie: " + category.name + "\nID: " + category.id);
         } else if (data.updateExisting) {
             report.updatedCategories.push(item.name);
+            await notifyChannel("✏️ ETC Architect — categorie actualizata\nCategorie: " + category.name + "\nID: " + category.id);
         } else {
             report.keptCategories.push(item.name);
         }
@@ -641,9 +757,11 @@ async function executePlan(guild, data, actorId) {
         if (isNew) {
             channel = await guild.channels.create(options);
             report.createdChannels.push(item.name);
+            await notifyChannel("🆕 ETC Architect — canal creat\nCanal: #" + channel.name + "\nID: " + channel.id + "\nCategorie: " + (parent ? parent.name : "fara categorie"));
         } else if (data.updateExisting) {
             await channel.edit(options);
             report.updatedChannels.push(item.name);
+            await notifyChannel("✏️ ETC Architect — canal actualizat\nCanal: #" + channel.name + "\nID: " + channel.id);
         } else {
             report.keptChannels.push(item.name);
         }
@@ -727,6 +845,7 @@ async function handleButton(interaction) {
         state.approved = true;
         addHistory("plan_aprobat", { planId, userId: interaction.user.id });
         await saveState();
+        await notifyChannel("✅ ETC Architect — plan aprobat de Fondator\nID plan: " + planId + "\nExecutia nu a inceput inca.");
         return interaction.update({
             content: "PLAN APROBAT de Fondator. Inca nu s-a modificat nimic pe server. Pentru executie foloseste /architect aplica.",
             components: []
@@ -739,6 +858,7 @@ async function handleButton(interaction) {
         state.expiresAt = 0;
         state.approved = false;
         await saveState();
+        await notifyChannel("⛔ ETC Architect — plan respins de Fondator\nID plan: " + planId + "\nNu s-a modificat nimic pe server.");
         return interaction.update({ content: "Plan respins. Nu s-a modificat nimic pe server.", components: [] });
     }
 }
@@ -774,25 +894,39 @@ async function interactionHandler(interaction) {
             state.lastInspectionAt = result.at;
             addHistory("inspectie_completa", { counts: result.counts, warnings: result.warnings.length });
             await saveState();
+            await notifyChannel(
+                "🔎 ETC Architect — inspectie manuala finalizata\nServer: " + guild.name +
+                "\nRoluri: " + result.counts.roles + " | Categorii: " + result.counts.categories +
+                " | Canale: " + result.counts.channels + "\nConstatari: " + result.warnings.length +
+                "\nNu s-au modificat elemente.",
+                result.text,
+                "etc-architect-inspectie-manuala.txt"
+            );
             return sendText(interaction, result.text, "etc-architect-inspectie.txt");
         }
 
         if (sub === "roluri") {
             await deferPrivate(interaction);
             await guild.roles.fetch();
-            return sendText(interaction, rolesReport(guild), "etc-architect-roluri.txt");
+            const report = rolesReport(guild);
+            await notifyChannel("📚 ETC Architect — inventar roluri\nServer: " + guild.name, report, "etc-architect-roluri.txt");
+            return sendText(interaction, report, "etc-architect-roluri.txt");
         }
 
         if (sub === "canale") {
             await deferPrivate(interaction);
             await guild.channels.fetch();
-            return sendText(interaction, channelsReport(guild), "etc-architect-canale.txt");
+            const report = channelsReport(guild);
+            await notifyChannel("🗂️ ETC Architect — inventar canale si categorii\nServer: " + guild.name, report, "etc-architect-canale.txt");
+            return sendText(interaction, report, "etc-architect-canale.txt");
         }
 
         if (sub === "permisiuni") {
             await deferPrivate(interaction);
             await Promise.all([guild.roles.fetch(), guild.channels.fetch()]);
-            return sendText(interaction, permissionsReport(guild), "etc-architect-permisiuni.txt");
+            const report = permissionsReport(guild);
+            await notifyChannel("🔐 ETC Architect — raport permisiuni explicite\nServer: " + guild.name, report, "etc-architect-permisiuni.txt");
+            return sendText(interaction, report, "etc-architect-permisiuni.txt");
         }
 
         if (sub === "audit") {
@@ -814,6 +948,12 @@ async function interactionHandler(interaction) {
             state.lastInspectionAt = inspection.at;
             addHistory("audit_general", { findings: findings.length });
             await saveState();
+            await notifyChannel(
+                "🛡️ ETC Architect — audit general finalizat\nServer: " + guild.name +
+                "\nConstatari: " + findings.length + "\nNu s-au efectuat modificari.",
+                report,
+                "etc-architect-audit.txt"
+            );
             return sendText(interaction, report, "etc-architect-audit.txt");
         }
 
@@ -838,6 +978,11 @@ async function interactionHandler(interaction) {
             state.approved = false;
             addHistory("plan_importat", { planId: id, roles: data.roles.length, categories: data.categories.length, channels: data.channels.length });
             await saveState();
+            await notifyChannel(
+                "📥 ETC Architect — plan importat\nID: " + id +
+                "\nRoluri: " + data.roles.length + " | Categorii: " + data.categories.length +
+                " | Canale: " + data.channels.length + "\nPlanul nu este aprobat si nu a fost executat."
+            );
             return interaction.editReply("Plan importat si validat.\n\n" + planSummary(data) + "\n\nUrmatorul pas: /architect previzualizeaza.");
         }
 
@@ -860,6 +1005,10 @@ async function interactionHandler(interaction) {
                 "\nDupa verificare, foloseste /architect aprobare.";
             addHistory("plan_previzualizat", { planId: state.pendingPlan.id });
             await saveState();
+            await notifyChannel(
+                "👁️ ETC Architect — plan previzualizat\nID: " + state.pendingPlan.id +
+                "\n" + planSummary(state.pendingPlan.data) + "\nPlanul nu a fost executat."
+            );
             return sendText(interaction, preview, "etc-architect-previzualizare.txt");
         }
 
@@ -890,6 +1039,10 @@ async function interactionHandler(interaction) {
             await deferPrivate(interaction);
             const approvedPlan = state.pendingPlan;
             try {
+                await notifyChannel(
+                    "🚧 ETC Architect — executie inceputa\nID plan: " + approvedPlan.id +
+                    "\n" + planSummary(approvedPlan.data)
+                );
                 const result = await executePlan(guild, approvedPlan.data, interaction.user.id);
                 state.lastPlan = approvedPlan;
                 state.lastReport = { at: nowIso(), text: executionReport(result), counts: null, warnings: result.warnings };
@@ -898,10 +1051,18 @@ async function interactionHandler(interaction) {
                 state.approved = false;
                 addHistory("plan_executat", { planId: approvedPlan.id, report: result });
                 await saveState();
+                await notifyChannel(
+                    "✅ ETC Architect — executie incheiata\nID plan: " + approvedPlan.id +
+                    "\n" + executionReport(result) + "\nVerificare recomandata: /architect audit."
+                );
                 return sendText(interaction, "Executia s-a incheiat.\n\n" + executionReport(result) + "\n\nFoloseste /architect audit pentru verificare.", "etc-architect-executie.txt");
             } catch (error) {
                 addHistory("eroare_executie", { planId: approvedPlan.id, error: error.message });
                 await saveState();
+                await notifyChannel(
+                    "❌ ETC Architect — eroare in timpul executiei\nID plan: " + approvedPlan.id +
+                    "\nMotiv: " + (error.message || "Eroare necunoscuta.")
+                );
                 throw error;
             }
         }
@@ -940,6 +1101,22 @@ client.once(Events.ClientReady, async ready => {
         console.log("ETC ARCHITECT ONLINE: " + ready.user.tag + " | " + guild.name);
         console.log("Comenzi slash inregistrate: status, ajutor, inspectie, roluri, canale, permisiuni, audit, raport, importa, plan, previzualizeaza, aprobare, aplica, istoric.");
         console.log("Executie numai dupa aprobarea explicita a Fondatorului.");
+
+        await notifyChannel(
+            "🟢 ETC ARCHITECT ONLINE\nServer: " + guild.name +
+            "\nBot: " + ready.user.tag +
+            "\nCanal jurnal: " + NOTIFICATION_CHANNEL_ID +
+            "\nInspectie automata: la pornire si apoi la fiecare " + AUTO_SCAN_INTERVAL_HOURS + " ore.\n" +
+            "Modificarile serverului se executa numai dupa aprobarea Fondatorului."
+        );
+
+        // Inspectie initiala automata si inspectii periodice. Acestea sunt doar in citire.
+        await runAutomaticInspection(guild, "pornire");
+        setInterval(() => {
+            runAutomaticInspection(guild, "periodica").catch(error =>
+                console.error("[MONITORIZARE] Eroare neasteptata:", error)
+            );
+        }, AUTO_SCAN_INTERVAL_MS);
     } catch (error) {
         console.error("Initializare ETC Architect esuata:", error);
         process.exitCode = 1;
