@@ -1,6 +1,6 @@
 "use strict";
 
-require("dotenv").config();
+if (!process.env.DISCORD_TOKEN) require("dotenv").config();
 
 const {
     Client,
