@@ -22,9 +22,10 @@ Acorda strict permisiunile necesare:
 - Read Message History
 - View Audit Log
 
-Intent-uri privilegiate necesare in Developer Portal:
-- Server Members Intent
-- Guild Moderation intent (daca este disponibil separat in setarile aplicatiei)
+Intent privilegiat necesar in Developer Portal:
+- Server Members Intent (activeaza-l in sectiunea Bot → Privileged Gateway Intents).
+
+Codul solicita si intent-ul `GuildModeration` pentru evenimentele din audit log; acesta nu este un intent privilegiat separat care trebuie activat in Developer Portal.
 
 Nu acorda Administrator doar pentru comoditate. Daca Guardian nu poate vedea un canal, inspectia lui nu poate evalua overwrite-urile acelui canal. Canalul de notificari trebuie sa fie un canal privat accesibil doar Fondatorului si rolurilor autorizate.
 
