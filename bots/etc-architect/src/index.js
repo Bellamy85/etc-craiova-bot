@@ -1,4 +1,4 @@
-require("dotenv").config();
+if (!process.env.DISCORD_TOKEN) require("dotenv").config();
 
 const fs = require("node:fs/promises");
 const path = require("node:path");
