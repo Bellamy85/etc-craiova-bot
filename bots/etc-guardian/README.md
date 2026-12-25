@@ -26,7 +26,7 @@ Intent-uri privilegiate necesare in Developer Portal:
 - Server Members Intent
 - Guild Moderation intent (daca este disponibil separat in setarile aplicatiei)
 
-Nu acorda Administrator doar pentru comoditate. Daca Guardian nu poate vedea un canal, inspectia lui nu poate evalua overwrite-urile acelui canal.
+Nu acorda Administrator doar pentru comoditate. Daca Guardian nu poate vedea un canal, inspectia lui nu poate evalua overwrite-urile acelui canal. Canalul de notificari trebuie sa fie un canal privat accesibil doar Fondatorului si rolurilor autorizate.
 
 ## Comenzi
 
