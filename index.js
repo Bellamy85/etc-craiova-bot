@@ -2318,6 +2318,8 @@ client.once(Events.ClientReady, async () => {
 let architectProcess = null;
 let architectRestartTimer = null;
 let architectShuttingDown = false;
+let guardianProcess = null;
+let guardianRestartTimer = null;
 
 function pornesteETCArchitect() {
     if (architectShuttingDown) return;
@@ -2386,6 +2388,41 @@ function pornesteETCArchitect() {
     });
 }
 
+function pornesteETCGuardian() {
+    if (architectShuttingDown) return;
+    if (guardianProcess && guardianProcess.exitCode === null && guardianProcess.signalCode === null && !guardianProcess.killed) return;
+
+    const tokenGuardian = process.env.GUARDIAN_DISCORD_TOKEN;
+    if (!tokenGuardian) {
+        console.log('[GAZDUIRE COMUNĂ] ETC Guardian nu pornește: lipsește GUARDIAN_DISCORD_TOKEN.');
+        return;
+    }
+
+    const guardianPath = path.join(__dirname, 'bots', 'etc-guardian', 'src', 'index.js');
+    const guardianEnv = {};
+    for (const [key, value] of Object.entries(process.env)) {
+        if (!/TOKEN|API_KEY|SECRET|PASSWORD|PRIVATE_KEY/i.test(key)) guardianEnv[key] = value;
+    }
+    guardianEnv.DISCORD_TOKEN = tokenGuardian;
+    guardianEnv.DISCORD_CLIENT_ID = process.env.GUARDIAN_DISCORD_CLIENT_ID || '1584738011826880645';
+    guardianEnv.DISCORD_GUILD_ID = process.env.GUARDIAN_DISCORD_GUILD_ID || '1583092125204218040';
+    guardianEnv.DISCORD_OWNER_ID = process.env.GUARDIAN_DISCORD_OWNER_ID || '1433505168712012017';
+
+    console.log('[GAZDUIRE COMUNĂ] Pornesc ETC Guardian ca proces separat.');
+    guardianProcess = fork(guardianPath, [], { cwd: __dirname, env: guardianEnv, stdio: 'inherit' });
+    const currentProcess = guardianProcess;
+
+    currentProcess.on('error', error => console.error('[ETC GUARDIAN] Eroare la pornirea procesului:', error));
+    currentProcess.on('exit', (code, signal) => {
+        if (guardianProcess === currentProcess) guardianProcess = null;
+        console.error('[ETC GUARDIAN] Proces închis (cod=' + code + ', semnal=' + (signal || 'niciunul') + ').');
+        if (architectShuttingDown) return;
+        console.error('[ETC GUARDIAN] Reîncerc pornirea în 15 secunde.');
+        guardianRestartTimer = setTimeout(pornesteETCGuardian, 15000);
+        if (typeof guardianRestartTimer.unref === 'function') guardianRestartTimer.unref();
+    });
+}
+
 function opresteGazduireaComuna(signal) {
     if (architectShuttingDown) return;
 
@@ -2395,11 +2432,18 @@ function opresteGazduireaComuna(signal) {
         clearTimeout(architectRestartTimer);
         architectRestartTimer = null;
     }
+    if (guardianRestartTimer) {
+        clearTimeout(guardianRestartTimer);
+        guardianRestartTimer = null;
+    }
 
     console.log(`[GAZDUIRE COMUNĂ] Oprire controlată la semnalul ${signal}.`);
 
     if (architectProcess && !architectProcess.killed) {
         architectProcess.kill(signal);
+    }
+    if (guardianProcess && !guardianProcess.killed) {
+        guardianProcess.kill(signal);
     }
 
     client.destroy();
@@ -2412,6 +2456,7 @@ client.login(process.env.DISCORD_TOKEN)
     .then(() => {
         console.log('[GAZDUIRE COMUNĂ] ETC Craiova este conectat; verific pornirea celorlalți boți configurați.');
         pornesteETCArchitect();
+        pornesteETCGuardian();
     })
     .catch(error => {
         console.error('[EROARE AUTENTIFICARE ETC CRAIOVA]', error);
