@@ -2325,6 +2325,20 @@ let architectRestartTimer = null;
 let guardianRestartTimer = null;
 let hostingShuttingDown = false;
 
+function mediuIzolatPentruBot(token, clientId, guildId, ownerId) {
+    const mediu = {};
+    for (const [cheie, valoare] of Object.entries(process.env)) {
+        // Nu transmitem secretele celorlalti boți sau cheile serviciilor externe.
+        if (/TOKEN|API_KEY|SECRET|PASSWORD|PRIVATE_KEY/i.test(cheie)) continue;
+        mediu[cheie] = valoare;
+    }
+    mediu.DISCORD_TOKEN = token;
+    mediu.DISCORD_CLIENT_ID = clientId;
+    mediu.DISCORD_GUILD_ID = guildId;
+    mediu.DISCORD_OWNER_ID = ownerId;
+    return mediu;
+}
+
 function procesActiv(child) {
     return Boolean(child && child.exitCode === null && child.signalCode === null && !child.killed);
 }
@@ -2338,13 +2352,12 @@ function pornesteETCArchitect() {
     }
 
     const childPath = path.join(__dirname, 'bots', 'etc-architect', 'src', 'index.js');
-    const childEnv = {
-        ...process.env,
-        DISCORD_TOKEN: token,
-        DISCORD_CLIENT_ID: process.env.ARCHITECT_DISCORD_CLIENT_ID || '1585273896309882923',
-        DISCORD_GUILD_ID: process.env.ARCHITECT_DISCORD_GUILD_ID || '1583092125204218040',
-        DISCORD_OWNER_ID: process.env.ARCHITECT_DISCORD_OWNER_ID || '1433505168712012017'
-    };
+    const childEnv = mediuIzolatPentruBot(
+        token,
+        process.env.ARCHITECT_DISCORD_CLIENT_ID || '1585273896309882923',
+        process.env.ARCHITECT_DISCORD_GUILD_ID || '1583092125204218040',
+        process.env.ARCHITECT_DISCORD_OWNER_ID || '1433505168712012017'
+    );
 
     console.log('[GAZDUIRE COMUNĂ] Pornesc ETC Architect ca proces separat.');
     architectProcess = fork(childPath, [], { cwd: __dirname, env: childEnv, stdio: 'inherit' });
@@ -2368,13 +2381,12 @@ function pornesteETCGuardian() {
     }
 
     const childPath = path.join(__dirname, 'bots', 'etc-guardian', 'src', 'index.js');
-    const childEnv = {
-        ...process.env,
-        DISCORD_TOKEN: token,
-        DISCORD_CLIENT_ID: process.env.GUARDIAN_DISCORD_CLIENT_ID || '1584738011826880645',
-        DISCORD_GUILD_ID: process.env.GUARDIAN_DISCORD_GUILD_ID || '1583092125204218040',
-        DISCORD_OWNER_ID: process.env.GUARDIAN_DISCORD_OWNER_ID || '1433505168712012017'
-    };
+    const childEnv = mediuIzolatPentruBot(
+        token,
+        process.env.GUARDIAN_DISCORD_CLIENT_ID || '1584738011826880645',
+        process.env.GUARDIAN_DISCORD_GUILD_ID || '1583092125204218040',
+        process.env.GUARDIAN_DISCORD_OWNER_ID || '1433505168712012017'
+    );
 
     console.log('[GAZDUIRE COMUNĂ] Pornesc ETC Guardian ca proces separat.');
     guardianProcess = fork(childPath, [], { cwd: __dirname, env: childEnv, stdio: 'inherit' });
