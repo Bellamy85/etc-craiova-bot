@@ -708,6 +708,10 @@ async function executePlan(guild, data, actorId) {
             if (safe !== item.position) report.warnings.push("Pozitia rolului " + item.name + " a fost limitata sub rolul botului.");
             try {
                 await role.setPosition(safe, { reason });
+                await notifyChannel(
+                    "↕️ ETC Architect — pozitie rol actualizata\nRol: " + role.name +
+                    "\nID: " + role.id + "\nPozitie setata: " + safe
+                );
             } catch (error) {
                 report.warnings.push("Pozitia rolului " + item.name + " nu a putut fi setata: " + error.message);
             }
@@ -871,6 +875,11 @@ async function interactionHandler(interaction) {
         assertFounder(interaction);
         const sub = interaction.options.getSubcommand();
         const guild = await client.guilds.fetch(GUILD_ID);
+        await notifyChannel(
+            "🧭 ETC Architect — comanda primita\nComanda: /architect " + sub +
+            "\nFondator: " + interaction.user.id +
+            "\nServer: " + guild.name
+        );
 
         if (sub === "status") {
             const me = await guild.members.fetchMe();
