@@ -21,6 +21,7 @@ const {
 
 const fs = require('node:fs/promises');
 const path = require('node:path');
+const { fork } = require('node:child_process');
 require('dotenv').config();
 
 // ======================================================
@@ -1666,13 +1667,12 @@ async function stergeTichet(interaction) {
             `Client ID: ${proprietarId}\nCanal: ${canalNume}\nID canal: ${canalId}\nȘters de: ${interaction.user.tag}`
         );
 
-        await modificaStatistica('sterse');
-
         await canal.delete(
             `Tichet închis șters de Fondator: ${interaction.user.tag}`
         );
 
-        await actualizeazaMesajStatistici();
+        // Numărăm ștergerea numai după ce Discord confirmă ștergerea canalului.
+        await modificaStatistica('sterse');
     } catch (error) {
         console.error('[EROARE ȘTERGERE TICHet]', error);
 
@@ -2310,7 +2310,110 @@ client.once(Events.ClientReady, async () => {
 });
 
 // ======================================================
-// CONECTARE
+// GAZDUIRE COMUNĂ — ETC ARCHITECT
+// ETC Craiova rămâne clientul principal; Architect rulează separat,
+// ca proces copil, cu token și variabile proprii.
 // ======================================================
 
-client.login(process.env.DISCORD_TOKEN);
+let architectProcess = null;
+let architectRestartTimer = null;
+let architectShuttingDown = false;
+
+function pornesteETCArchitect() {
+    if (architectShuttingDown) return;
+
+    if (
+        architectProcess &&
+        architectProcess.exitCode === null &&
+        architectProcess.signalCode === null &&
+        !architectProcess.killed
+    ) {
+        console.log('[GAZDUIRE COMUNĂ] ETC Architect rulează deja; evit pornirea duplicată.');
+        return;
+    }
+
+    const tokenArchitect = process.env.ARCHITECT_DISCORD_TOKEN;
+    const ownerArchitect = process.env.ARCHITECT_DISCORD_OWNER_ID;
+
+    if (!tokenArchitect) {
+        console.log('[GAZDUIRE COMUNĂ] ETC Architect nu pornește încă: lipsește ARCHITECT_DISCORD_TOKEN.');
+        return;
+    }
+
+    if (!ownerArchitect) {
+        console.warn('[GAZDUIRE COMUNĂ] ETC Architect nu pornește: configurează ARCHITECT_DISCORD_OWNER_ID în FadeHost.');
+        return;
+    }
+
+    const architectPath = path.join(__dirname, 'bots', 'etc-architect', 'src', 'index.js');
+    const architectEnv = {
+        ...process.env,
+        DISCORD_TOKEN: tokenArchitect,
+        DISCORD_CLIENT_ID: process.env.ARCHITECT_DISCORD_CLIENT_ID || '1585273896309882923',
+        DISCORD_GUILD_ID: process.env.ARCHITECT_DISCORD_GUILD_ID || '1583092125204218040',
+        DISCORD_OWNER_ID: ownerArchitect
+    };
+
+    console.log('[GAZDUIRE COMUNĂ] Pornesc ETC Architect ca proces separat.');
+
+    architectProcess = fork(architectPath, [], {
+        cwd: __dirname,
+        env: architectEnv,
+        stdio: 'inherit'
+    });
+
+    const currentProcess = architectProcess;
+
+    currentProcess.on('error', error => {
+        console.error('[ETC ARCHITECT] Eroare la pornirea procesului:', error);
+    });
+
+    currentProcess.on('exit', (code, signal) => {
+        if (architectProcess === currentProcess) {
+            architectProcess = null;
+        }
+
+        console.error(`[ETC ARCHITECT] Proces închis (cod=${code}, semnal=${signal || 'niciunul'}).`);
+
+        if (architectShuttingDown) return;
+
+        console.error('[ETC ARCHITECT] Reîncerc pornirea în 15 secunde.');
+        architectRestartTimer = setTimeout(pornesteETCArchitect, 15000);
+
+        if (typeof architectRestartTimer.unref === 'function') {
+            architectRestartTimer.unref();
+        }
+    });
+}
+
+function opresteGazduireaComuna(signal) {
+    if (architectShuttingDown) return;
+
+    architectShuttingDown = true;
+
+    if (architectRestartTimer) {
+        clearTimeout(architectRestartTimer);
+        architectRestartTimer = null;
+    }
+
+    console.log(`[GAZDUIRE COMUNĂ] Oprire controlată la semnalul ${signal}.`);
+
+    if (architectProcess && !architectProcess.killed) {
+        architectProcess.kill(signal);
+    }
+
+    client.destroy();
+}
+
+process.once('SIGINT', () => opresteGazduireaComuna('SIGINT'));
+process.once('SIGTERM', () => opresteGazduireaComuna('SIGTERM'));
+
+client.login(process.env.DISCORD_TOKEN)
+    .then(() => {
+        console.log('[GAZDUIRE COMUNĂ] ETC Craiova este conectat; verific pornirea celorlalți boți configurați.');
+        pornesteETCArchitect();
+    })
+    .catch(error => {
+        console.error('[EROARE AUTENTIFICARE ETC CRAIOVA]', error);
+        process.exit(1);
+    });
