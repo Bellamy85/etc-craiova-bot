@@ -26,7 +26,7 @@ const OWNER_ID = process.env.DISCORD_OWNER_ID || process.env.GUARDIAN_DISCORD_OW
 const NOTIFICATION_CHANNEL_ID = process.env.GUARDIAN_NOTIFICATION_CHANNEL_ID || "";
 const SCAN_INTERVAL_HOURS = Math.max(1, Number(process.env.GUARDIAN_SCAN_INTERVAL_HOURS || 3));
 const FLAGS = PermissionsBitField.Flags;
-const DATA_DIR = path.join(__dirname, "data");
+const DATA_DIR = path.join(__dirname, "..", "data");
 const STATE_FILE = path.join(DATA_DIR, "guardian-state.json");
 
 for (const [name, value] of Object.entries({
@@ -52,8 +52,9 @@ const PROTECTED_ROLE_IDS = new Set([
 ]);
 const HIGH_RISK_PERMISSIONS = [
     "Administrator", "ManageGuild", "ManageRoles", "ManageChannels",
-    "ManageWebhooks", "ManageGuildExpressions", "ManageMessages",
-    "ManageThreads", "ManageEvents", "ViewAuditLog", "BanMembers",
+    "ManageWebhooks", "ManageGuildExpressions", "ManageEmojisAndStickers",
+    "ManageMessages", "ManageThreads", "ManageEvents", "ManageNicknames",
+    "MentionEveryone", "CreateInstantInvite", "ViewAuditLog", "BanMembers",
     "KickMembers", "ModerateMembers"
 ];
 
@@ -164,10 +165,10 @@ async function inspectGuild(guild) {
         }
     }
 
-    const botRoles = me.roles.cache;
+    const guardianHighestRole = me.roles.highest;
     for (const role of sortedRoles) {
-        if (role.id === guild.id) continue;
-        if (role.position >= me.roles.highest.position) {
+        if (role.id === guild.id || role.id === guardianHighestRole.id) continue;
+        if (role.position >= guardianHighestRole.position) {
             findings.push("Ierarhie: Guardian nu poate administra rolul „" + role.name + "” (este la acelasi nivel sau deasupra rolului botului).");
         }
     }
@@ -238,6 +239,9 @@ async function alertOnce(key, title, description, color = 0xE74C3C) {
     const stamp = Date.now();
     const previous = recentAlerts.get(key) || 0;
     if (stamp - previous < 10000) return;
+    for (const [oldKey, oldStamp] of recentAlerts) {
+        if (stamp - oldStamp > 60000) recentAlerts.delete(oldKey);
+    }
     recentAlerts.set(key, stamp);
     state.alerts += 1;
     await saveState().catch(() => {});
@@ -255,6 +259,13 @@ client.on(Events.GuildMemberAdd, async member => {
     await alertOnce("bot-add-" + member.id, "BOT NOU ADĂUGAT", 
         "A fost adaugat un bot pe server.\nBot: " + member.user.tag + "\nID: " + member.id +
         "\nGuardian nu l-a aprobat, blocat sau eliminat. Fondatorul trebuie sa verifice aplicatia, permisiunile si persoana care l-a invitat.");
+});
+
+client.on(Events.GuildMemberRemove, async member => {
+    if (member.guild.id !== GUILD_ID || !member.user?.bot) return;
+    await alertOnce("bot-remove-" + member.id, "BOT ELIMINAT DE PE SERVER",
+        "Un bot a fost eliminat de pe server.\nBot: " + member.user.tag + "\nID: " + member.id +
+        "\nVerificati audit log pentru actor si confirmati daca eliminarea a fost autorizata.");
 });
 
 client.on(Events.GuildRoleCreate, async role => {
@@ -336,6 +347,9 @@ client.on(Events.GuildAuditLogEntryCreate, async (entry, guild) => {
     if (guild.id !== GUILD_ID) return;
     const sensitiveActions = [
         AuditLogEvent.BotAdd,
+        AuditLogEvent.MemberKick,
+        AuditLogEvent.MemberBanAdd,
+        AuditLogEvent.MemberBanRemove,
         AuditLogEvent.RoleCreate,
         AuditLogEvent.RoleUpdate,
         AuditLogEvent.RoleDelete,
