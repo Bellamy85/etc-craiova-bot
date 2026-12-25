@@ -1,22 +1,54 @@
+
 require("dotenv").config();
 
+const fs = require("node:fs/promises");
+const path = require("node:path");
+const crypto = require("node:crypto");
+
 const {
-    Client, Events, GatewayIntentBits, REST, Routes,
-    SlashCommandBuilder, ChannelType, PermissionsBitField
+    Client,
+    Events,
+    GatewayIntentBits,
+    REST,
+    Routes,
+    SlashCommandBuilder,
+    ChannelType,
+    PermissionsBitField,
+    AttachmentBuilder,
+    ActionRowBuilder,
+    ButtonBuilder,
+    ButtonStyle,
+    MessageFlags
 } = require("discord.js");
 
-const required = ["DISCORD_TOKEN", "DISCORD_CLIENT_ID", "DISCORD_GUILD_ID", "DISCORD_OWNER_ID"];
-for (const key of required) {
-    if (!process.env[key]) throw new Error("Lipseste variabila obligatorie: " + key);
-}
-
-const TOKEN = process.env.DISCORD_TOKEN;
-const CLIENT_ID = process.env.DISCORD_CLIENT_ID;
-const GUILD_ID = process.env.DISCORD_GUILD_ID;
-const OWNER_ID = process.env.DISCORD_OWNER_ID;
+// In gazduirea comuna, botul principal transmite tokenul Architect
+// in DISCORD_TOKEN. Varianta ARCHITECT_DISCORD_TOKEN permite si pornire separata.
+const TOKEN = process.env.DISCORD_TOKEN || process.env.ARCHITECT_DISCORD_TOKEN;
+const CLIENT_ID = process.env.DISCORD_CLIENT_ID || process.env.ARCHITECT_DISCORD_CLIENT_ID || "1585273896309882923";
+const GUILD_ID = process.env.DISCORD_GUILD_ID || process.env.ARCHITECT_DISCORD_GUILD_ID || "1583092125204218040";
+const OWNER_ID = process.env.DISCORD_OWNER_ID || process.env.ARCHITECT_DISCORD_OWNER_ID || "1433505168712012017";
 const MAX_BYTES = Number(process.env.MAX_CONFIG_BYTES || 262144);
 const APPROVAL_MS = Number(process.env.APPROVAL_TTL_MINUTES || 20) * 60000;
 const FLAGS = PermissionsBitField.Flags;
+
+for (const [name, value] of Object.entries({
+    DISCORD_TOKEN: TOKEN,
+    DISCORD_CLIENT_ID: CLIENT_ID,
+    DISCORD_GUILD_ID: GUILD_ID,
+    DISCORD_OWNER_ID: OWNER_ID
+})) {
+    if (!value) throw new Error("Lipseste variabila obligatorie: " + name);
+}
+
+if (!Number.isFinite(MAX_BYTES) || MAX_BYTES < 1024) {
+    throw new Error("MAX_CONFIG_BYTES trebuie sa fie cel putin 1024.");
+}
+if (!Number.isFinite(APPROVAL_MS) || APPROVAL_MS < 60000) {
+    throw new Error("APPROVAL_TTL_MINUTES trebuie sa fie cel putin 1.");
+}
+
+const DATA_DIR = path.join(__dirname, "data");
+const STATE_FILE = path.join(DATA_DIR, "architect-state.json");
 
 const CHANNEL_TYPES = {
     text: ChannelType.GuildText,
@@ -26,23 +58,86 @@ const CHANNEL_TYPES = {
     stage: ChannelType.GuildStageVoice
 };
 
+const CHANNEL_TYPE_NAMES = new Map(
+    Object.entries(CHANNEL_TYPES).map(([name, value]) => [value, name])
+);
+
 const command = new SlashCommandBuilder()
     .setName("architect")
-    .setDescription("Administrare controlata Evermore Tattoo Craiova")
-    .addSubcommand(s => s.setName("status").setDescription("Verifica starea botului"))
-    .addSubcommand(s => s.setName("importa").setDescription("Incarca planul JSON")
-        .addAttachmentOption(o => o.setName("fisier").setDescription("Fisier JSON").setRequired(true)))
-    .addSubcommand(s => s.setName("previzualizeaza").setDescription("Arata planul fara modificari"))
-    .addSubcommand(s => s.setName("aplica").setDescription("Executa planul aprobat")
-        .addStringOption(o => o.setName("confirmare").setDescription("Scrie exact APROBA CONFIGURAREA").setRequired(true)))
-    .addSubcommand(s => s.setName("audit").setDescription("Verifica existenta elementelor din plan"))
-    .addSubcommand(s => s.setName("ajutor").setDescription("Afiseaza comenzile"));
+    .setDescription("Arhitect tehnic si administrator controlat ETC Craiova")
+    .addSubcommand(s => s.setName("status").setDescription("Verifica starea botului si permisiunile sale"))
+    .addSubcommand(s => s.setName("ajutor").setDescription("Afiseaza toate comenzile disponibile"))
+    .addSubcommand(s => s.setName("inspectie").setDescription("Inventariaza serverul fara modificari"))
+    .addSubcommand(s => s.setName("roluri").setDescription("Listeaza rolurile, pozitiile si permisiunile"))
+    .addSubcommand(s => s.setName("canale").setDescription("Listeaza categoriile si canalele"))
+    .addSubcommand(s => s.setName("permisiuni").setDescription("Listeaza regulile explicite ALLOW si DENY"))
+    .addSubcommand(s => s.setName("audit").setDescription("Executa un audit general al serverului"))
+    .addSubcommand(s => s.setName("raport").setDescription("Descarca ultimul raport de inspectie sau audit"))
+    .addSubcommand(s => s.setName("importa").setDescription("Incarca si valideaza un plan JSON")
+        .addAttachmentOption(o => o.setName("fisier").setDescription("Fisier JSON cu modificarile propuse").setRequired(true)))
+    .addSubcommand(s => s.setName("plan").setDescription("Afiseaza planul de configurare importat"))
+    .addSubcommand(s => s.setName("previzualizeaza").setDescription("Arata planul fara sa modifice serverul"))
+    .addSubcommand(s => s.setName("aprobare").setDescription("Afiseaza butoanele APROBA si RESPINGE"))
+    .addSubcommand(s => s.setName("aplica").setDescription("Executa numai planul aprobat de Fondator"))
+    .addSubcommand(s => s.setName("istoric").setDescription("Afiseaza istoricul actiunilor Architect"));
 
 const client = new Client({ intents: [GatewayIntentBits.Guilds] });
-let plan = null;
-let lastPlan = null;
-let expiresAt = 0;
-let lastReport = null;
+
+const state = {
+    pendingPlan: null,
+    expiresAt: 0,
+    approved: false,
+    lastPlan: null,
+    lastReport: null,
+    lastInspectionAt: null,
+    history: []
+};
+
+function nowIso() {
+    return new Date().toISOString();
+}
+
+function formatDate(value) {
+    if (!value) return "necunoscut";
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return String(value);
+    return date.toLocaleString("ro-RO", { timeZone: "Europe/Berlin" });
+}
+
+function addHistory(action, details = {}) {
+    state.history.unshift({ at: nowIso(), action, details });
+    state.history = state.history.slice(0, 100);
+}
+
+async function saveState() {
+    await fs.mkdir(DATA_DIR, { recursive: true });
+    const temporaryFile = STATE_FILE + ".tmp";
+    await fs.writeFile(temporaryFile, JSON.stringify(state, null, 2), "utf8");
+    await fs.rename(temporaryFile, STATE_FILE);
+}
+
+async function loadState() {
+    try {
+        const saved = JSON.parse(await fs.readFile(STATE_FILE, "utf8"));
+        state.pendingPlan = saved.pendingPlan || null;
+        state.expiresAt = Number(saved.expiresAt || 0);
+        state.approved = saved.approved === true;
+        state.lastPlan = saved.lastPlan || null;
+        state.lastReport = saved.lastReport || null;
+        state.lastInspectionAt = saved.lastInspectionAt || null;
+        state.history = Array.isArray(saved.history) ? saved.history.slice(0, 100) : [];
+
+        if (state.pendingPlan && Date.now() > state.expiresAt) {
+            state.pendingPlan = null;
+            state.expiresAt = 0;
+            state.approved = false;
+            addHistory("plan_expirat_la_pornire");
+            await saveState();
+        }
+    } catch (error) {
+        if (error.code !== "ENOENT") console.error("Nu am putut citi istoricul Architect:", error);
+    }
+}
 
 function assertFounder(interaction) {
     if (!interaction.inGuild() || interaction.guildId !== GUILD_ID) {
@@ -53,6 +148,230 @@ function assertFounder(interaction) {
     }
 }
 
+async function replyPrivate(interaction, content) {
+    const payload = { content, flags: MessageFlags.Ephemeral };
+    if (interaction.deferred) return interaction.editReply({ content });
+    if (interaction.replied) return interaction.followUp(payload);
+    return interaction.reply(payload);
+}
+
+async function sendText(interaction, text, fileName = "etc-architect-raport.txt") {
+    const content = String(text || "Nu exista date de afisat.");
+    if (content.length <= 1850) return replyPrivate(interaction, content);
+
+    const attachment = new AttachmentBuilder(Buffer.from(content, "utf8"), { name: fileName });
+    const payload = {
+        content: "Raportul este atasat ca fisier text.",
+        files: [attachment],
+        flags: MessageFlags.Ephemeral
+    };
+    if (interaction.deferred) {
+        return interaction.editReply({ content: payload.content, files: payload.files });
+    }
+    if (interaction.replied) return interaction.followUp(payload);
+    return interaction.reply(payload);
+}
+
+async function deferPrivate(interaction) {
+    return interaction.deferReply({ flags: MessageFlags.Ephemeral });
+}
+
+function permissionNames(bitfield) {
+    try {
+        return new PermissionsBitField(bitfield).toArray();
+    } catch {
+        return [];
+    }
+}
+
+function channelTypeName(channel) {
+    if (channel.type === ChannelType.GuildCategory) return "category";
+    return CHANNEL_TYPE_NAMES.get(channel.type) || "other:" + channel.type;
+}
+
+function getOverwriteLines(channel, guild) {
+    if (!channel.permissionOverwrites?.cache) return [];
+    return channel.permissionOverwrites.cache.map(overwrite => {
+        let targetName = overwrite.id;
+        if (overwrite.type === 0) {
+            const role = guild.roles.cache.get(overwrite.id);
+            targetName = role ? "rol:" + role.name : "rol lipsa:" + overwrite.id;
+        } else {
+            const member = guild.members.cache.get(overwrite.id);
+            targetName = member ? "membru:" + member.user.tag : "membru:" + overwrite.id;
+        }
+        const allow = permissionNames(overwrite.allow.bitfield);
+        const deny = permissionNames(overwrite.deny.bitfield);
+        return "    - " + targetName + " | ALLOW: " + (allow.join(", ") || "-") + " | DENY: " + (deny.join(", ") || "-");
+    });
+}
+
+async function fetchServerData(guild) {
+    await Promise.all([guild.roles.fetch(), guild.channels.fetch()]);
+    return {
+        roles: [...guild.roles.cache.values()].sort((a, b) => b.position - a.position),
+        channels: [...guild.channels.cache.values()].sort((a, b) => {
+            const aParent = a.parent?.position ?? (a.type === ChannelType.GuildCategory ? a.position : 9999);
+            const bParent = b.parent?.position ?? (b.type === ChannelType.GuildCategory ? b.position : 9999);
+            return aParent - bParent || a.position - b.position;
+        }),
+        me: await guild.members.fetchMe()
+    };
+}
+
+async function collectInspection(guild) {
+    const { roles, channels, me } = await fetchServerData(guild);
+    const categories = channels.filter(c => c.type === ChannelType.GuildCategory);
+    const childChannels = channels.filter(c => c.type !== ChannelType.GuildCategory);
+    const warnings = [];
+
+    if (!me.permissions.has(FLAGS.ManageRoles)) warnings.push("Botului ii lipseste Manage Roles.");
+    if (!me.permissions.has(FLAGS.ManageChannels)) warnings.push("Botului ii lipseste Manage Channels.");
+    if (!me.permissions.has(FLAGS.ViewChannel)) warnings.push("Botului ii lipseste View Channel.");
+    if (guild.roles.everyone.permissions.has(FLAGS.Administrator)) warnings.push("@everyone are permisiunea Administrator.");
+
+    for (const role of roles) {
+        if (role.id !== guild.id && role.permissions.has(FLAGS.Administrator)) {
+            warnings.push("Rolul " + role.name + " are Administrator.");
+        }
+        if (role.id !== guild.id && role.position >= me.roles.highest.position) {
+            warnings.push("Rolul " + role.name + " este la acelasi nivel sau deasupra rolului botului.");
+        }
+    }
+
+    const lines = [
+        "ETC ARCHITECT — INSPECTIE SERVER",
+        "Server: " + guild.name + " (" + guild.id + ")",
+        "Data: " + formatDate(nowIso()),
+        "Fondator autorizat: " + OWNER_ID,
+        "Rol bot: " + me.roles.highest.name + " | pozitie " + me.roles.highest.position,
+        "",
+        "REZUMAT: " + roles.length + " roluri | " + categories.length + " categorii | " + childChannels.length + " canale",
+        "Permisiuni efective ale botului la nivel de server: " + (me.permissions.toArray().join(", ") || "niciuna"),
+        "",
+        "ROLURI:"
+    ];
+
+    for (const role of roles) {
+        lines.push(
+            "- " + role.name + " | ID " + role.id + " | pozitie " + role.position +
+            " | culoare " + role.hexColor + " | separat " + role.hoist +
+            " | mentionabil " + role.mentionable +
+            " | permisiuni: " + (permissionNames(role.permissions.bitfield).join(", ") || "niciuna")
+        );
+    }
+
+    lines.push("", "CATEGORII SI CANALE:");
+    for (const category of categories) {
+        lines.push("\n[" + category.name + "] | ID " + category.id);
+        const categoryRules = getOverwriteLines(category, guild);
+        lines.push("  Permisiuni explicite categorie:");
+        lines.push(...(categoryRules.length ? categoryRules : ["    - fara overwrite-uri explicite"]));
+
+        const children = childChannels.filter(c => c.parentId === category.id);
+        if (!children.length) lines.push("  (fara canale)");
+        for (const channel of children) {
+            lines.push("  - #" + channel.name + " | tip " + channelTypeName(channel) + " | ID " + channel.id);
+            if (channel.topic) lines.push("    Descriere: " + channel.topic);
+            if (channel.rateLimitPerUser) lines.push("    Slowmode: " + channel.rateLimitPerUser + " secunde");
+            const botPermissions = channel.permissionsFor(me);
+            if (botPermissions) {
+                lines.push("    Acces bot: " + (botPermissions.has(FLAGS.ViewChannel) ? "poate vedea" : "NU poate vedea") +
+                    " | poate administra: " + (channel.manageable ? "DA" : "NU"));
+            }
+            const rules = getOverwriteLines(channel, guild);
+            lines.push("    Permisiuni explicite:");
+            lines.push(...(rules.length ? rules : ["    - fara overwrite-uri explicite"]));
+        }
+    }
+
+    const uncategorized = childChannels.filter(c => !c.parentId);
+    if (uncategorized.length) {
+        lines.push("\nCANALE FARA CATEGORIE:");
+        for (const channel of uncategorized) {
+            lines.push("- #" + channel.name + " | tip " + channelTypeName(channel) + " | ID " + channel.id);
+            const rules = getOverwriteLines(channel, guild);
+            lines.push(...(rules.length ? rules : ["  - fara overwrite-uri explicite"]));
+        }
+    }
+
+    lines.push("", "OBSERVATII AUTOMATE:");
+    lines.push(...(warnings.length ? warnings.map(w => "- " + w) : ["- Nu au fost detectate probleme evidente de baza."]));
+    lines.push("", "LIMITA AUDITULUI: raportul include structura si permisiunile pe care Discord le expune botului. Nu presupune ce acces doreste Fondatorul pentru fiecare rol si nu inlocuieste testarea conturilor reale.");
+
+    return {
+        at: nowIso(),
+        guildId: guild.id,
+        guildName: guild.name,
+        counts: { roles: roles.length, categories: categories.length, channels: childChannels.length },
+        warnings,
+        text: lines.join("\n")
+    };
+}
+
+function rolesReport(guild) {
+    const roles = [...guild.roles.cache.values()].sort((a, b) => b.position - a.position);
+    const lines = ["ROLURI — " + guild.name, "Total: " + roles.length, ""];
+    for (const role of roles) {
+        lines.push(role.name + " | ID " + role.id + " | pozitie " + role.position + " | culoare " + role.hexColor);
+        lines.push("Permisiuni: " + (permissionNames(role.permissions.bitfield).join(", ") || "niciuna"));
+    }
+    return lines.join("\n");
+}
+
+function channelsReport(guild) {
+    const all = [...guild.channels.cache.values()];
+    const categories = all.filter(c => c.type === ChannelType.GuildCategory).sort((a, b) => a.position - b.position);
+    const lines = ["CANALE — " + guild.name, "Categorii: " + categories.length, "Canale: " + (all.length - categories.length), ""];
+    for (const category of categories) {
+        lines.push("\n" + category.name + " | ID " + category.id);
+        const children = all.filter(c => c.parentId === category.id).sort((a, b) => a.position - b.position);
+        for (const channel of children) {
+            lines.push("  #" + channel.name + " | " + channelTypeName(channel) + " | ID " + channel.id);
+        }
+    }
+    const loose = all.filter(c => c.type !== ChannelType.GuildCategory && !c.parentId);
+    if (loose.length) {
+        lines.push("\nFARA CATEGORIE:");
+        for (const channel of loose) lines.push("  #" + channel.name + " | " + channelTypeName(channel) + " | ID " + channel.id);
+    }
+    return lines.join("\n");
+}
+
+function permissionsReport(guild) {
+    const channels = [...guild.channels.cache.values()].sort((a, b) => a.position - b.position);
+    const lines = ["AUDIT OVERWRITE-URI — " + guild.name];
+    for (const channel of channels) {
+        if (!channel.permissionOverwrites?.cache?.size) continue;
+        lines.push("\n" + (channel.type === ChannelType.GuildCategory ? "CATEGORIE " : "CANAL ") + channel.name + " | ID " + channel.id);
+        lines.push(...getOverwriteLines(channel, guild));
+    }
+    if (lines.length === 1) lines.push("Nu au fost gasite overwrite-uri explicite.");
+    lines.push("\nNOTA: ALLOW/DENY sunt regulile explicite; accesul efectiv depinde si de permisiunile rolurilor, @everyone, apartenenta membrului si mostenirea categoriei.");
+    return lines.join("\n");
+}
+
+function generalAudit(inspection, guild) {
+    const findings = [...inspection.warnings];
+    const roleNames = new Set();
+    for (const role of guild.roles.cache.values()) {
+        if (roleNames.has(role.name)) findings.push("Exista roluri cu nume duplicat: " + role.name);
+        roleNames.add(role.name);
+    }
+
+    const categoryNames = new Set();
+    for (const channel of guild.channels.cache.values()) {
+        if (channel.type === ChannelType.GuildCategory) {
+            if (categoryNames.has(channel.name)) findings.push("Exista categorii cu nume duplicat: " + channel.name);
+            categoryNames.add(channel.name);
+        }
+        if (channel.parentId && !guild.channels.cache.has(channel.parentId)) {
+            findings.push("Canalul " + channel.name + " indica o categorie inexistenta.");
+        }
+    }
+    return findings;
+}
+
 function permissions(list, label) {
     if (list === undefined) return [];
     if (!Array.isArray(list)) throw new Error(label + " trebuie sa fie o lista.");
@@ -60,14 +379,12 @@ function permissions(list, label) {
         if (typeof name !== "string" || !Object.prototype.hasOwnProperty.call(FLAGS, name)) {
             throw new Error("Permisiune Discord necunoscuta: " + String(name));
         }
-        if (name === "Administrator") {
-            throw new Error("Administrator nu poate fi distribuit prin configurarea automata.");
-        }
+        if (name === "Administrator") throw new Error("Administrator nu poate fi distribuit prin configurarea automata.");
         return name;
     });
 }
 
-function overwrites(list, label) {
+function validateOverwrites(list, label) {
     if (list === undefined) return [];
     if (!Array.isArray(list)) throw new Error(label + " trebuie sa fie o lista.");
     return list.map((item, index) => {
@@ -76,7 +393,7 @@ function overwrites(list, label) {
             throw new Error(label + "[" + index + "] are o tinta invalida.");
         }
         if (target.type === "member" && !target.id) {
-            throw new Error(label + "[" + index + "]: pentru membru sau bot este obligatoriu target.id.");
+            throw new Error(label + "[" + index + "]: pentru membru este obligatoriu target.id.");
         }
         const allow = permissions(item.allow, label + ".allow");
         const deny = permissions(item.deny, label + ".deny");
@@ -85,7 +402,7 @@ function overwrites(list, label) {
     });
 }
 
-function validate(input) {
+function validatePlan(input) {
     if (!input || Array.isArray(input) || input.version !== 1) {
         throw new Error("JSON invalid. Campul version trebuie sa fie 1.");
     }
@@ -103,25 +420,63 @@ function validate(input) {
         throw new Error("Maximum 150 elemente intr-un plan.");
     }
     for (const [i, role] of result.roles.entries()) {
-        if (!role.name || typeof role.name !== "string" || role.name.length > 100) throw new Error("Nume invalid la roles[" + i + "].");
-        permissions(role.permissions, "roles[" + i + "].permissions");
+        if (!role || typeof role.name !== "string" || !role.name.trim() || role.name.length > 100) {
+            throw new Error("Nume invalid la roles[" + i + "].");
+        }
+        if (role.permissions !== undefined) {
+            role.permissions = permissions(role.permissions, "roles[" + i + "].permissions");
+        }
+        if (role.hoist !== undefined && typeof role.hoist !== "boolean") {
+            throw new Error("hoist trebuie sa fie boolean la rolul " + role.name + ".");
+        }
+        if (role.mentionable !== undefined && typeof role.mentionable !== "boolean") {
+            throw new Error("mentionable trebuie sa fie boolean la rolul " + role.name + ".");
+        }
         if (role.color && !/^#[0-9a-fA-F]{6}$/.test(role.color)) throw new Error("Culoare invalida la rolul " + role.name + ".");
+        if (role.position !== undefined && !Number.isInteger(role.position)) throw new Error("Pozitia rolului " + role.name + " trebuie sa fie numar intreg.");
     }
     for (const [i, category] of result.categories.entries()) {
-        if (!category.name || typeof category.name !== "string") throw new Error("Nume invalid la categories[" + i + "].");
-        category.overwrites = overwrites(category.overwrites, "categories[" + i + "].overwrites");
+        if (!category || typeof category.name !== "string" || !category.name.trim() || category.name.length > 100) {
+            throw new Error("Nume invalid la categories[" + i + "].");
+        }
+        category.overwrites = validateOverwrites(category.overwrites, "categories[" + i + "].overwrites");
     }
     for (const [i, channel] of result.channels.entries()) {
-        if (!channel.name || typeof channel.name !== "string") throw new Error("Nume invalid la channels[" + i + "].");
+        if (!channel || typeof channel.name !== "string" || !channel.name.trim() || channel.name.length > 100) {
+            throw new Error("Nume invalid la channels[" + i + "].");
+        }
         channel.type = channel.type || "text";
         if (!CHANNEL_TYPES[channel.type]) throw new Error("Tip invalid pentru canalul " + channel.name + ".");
-        channel.overwrites = overwrites(channel.overwrites, "channels[" + i + "].overwrites");
+        channel.overwrites = validateOverwrites(channel.overwrites, "channels[" + i + "].overwrites");
+        if (channel.category !== undefined && typeof channel.category !== "string") {
+            throw new Error("Categoria canalului " + channel.name + " trebuie sa fie nume sau ID.");
+        }
+        if (channel.topic !== undefined && typeof channel.topic !== "string") {
+            throw new Error("Descrierea canalului " + channel.name + " trebuie sa fie text.");
+        }
+        if (channel.slowmode !== undefined && (!Number.isInteger(channel.slowmode) || channel.slowmode < 0 || channel.slowmode > 21600)) {
+            throw new Error("Slowmode invalid pentru canalul " + channel.name + ".");
+        }
     }
     return result;
 }
 
 function colorValue(color) {
     return color ? parseInt(color.slice(1), 16) : undefined;
+}
+
+function planSummary(data) {
+    return [
+        "PLAN ETC ARCHITECT",
+        "Roluri: " + data.roles.length,
+        "Categorii: " + data.categories.length,
+        "Canale: " + data.channels.length,
+        "Actualizeaza elementele existente: " + (data.updateExisting ? "DA" : "NU"),
+        "Stergerea elementelor existente: NU este permisa.",
+        data.roles.length ? "\nRoluri: " + data.roles.map(x => x.name).join(", ") : "",
+        data.categories.length ? "\nCategorii: " + data.categories.map(x => x.name).join(", ") : "",
+        data.channels.length ? "\nCanale: " + data.channels.map(x => x.name).join(", ") : ""
+    ].filter(Boolean).join("\n");
 }
 
 function findRole(guild, target) {
@@ -147,61 +502,61 @@ async function applyOverwrites(channel, guild, list, reason) {
     }
 }
 
-async function executePlan(guild, data, actorId) {
-    await guild.roles.fetch();
-    await guild.channels.fetch();
-
-    // Verificări fără modificări: evităm pornirea unei configurări care va eșua previzibil.
-    const botMember = await guild.members.fetchMe();
-    if (data.roles.length && !botMember.permissions.has(FLAGS.ManageRoles)) {
-        throw new Error("Preverificare eșuată: botului îi lipsește permisiunea Manage Roles.");
+async function preflightPlan(guild, data) {
+    const { roles, channels, me } = await fetchServerData(guild);
+    if (data.roles.length && !me.permissions.has(FLAGS.ManageRoles)) {
+        throw new Error("Preverificare esuata: botului ii lipseste Manage Roles.");
     }
-    if ((data.categories.length || data.channels.length) && !botMember.permissions.has(FLAGS.ManageChannels)) {
-        throw new Error("Preverificare eșuată: botului îi lipsește permisiunea Manage Channels.");
+    if ((data.categories.length || data.channels.length) && !me.permissions.has(FLAGS.ManageChannels)) {
+        throw new Error("Preverificare esuata: botului ii lipseste Manage Channels.");
     }
 
     const plannedRoleNames = new Set(data.roles.map(item => item.name));
     const plannedCategoryNames = new Set(data.categories.map(item => item.name));
 
     for (const item of data.roles) {
-        const existing = guild.roles.cache.find(role => role.name === item.name);
+        const existing = roles.find(role => role.name === item.name);
         if (existing && data.updateExisting && !existing.editable) {
-            throw new Error("Preverificare eșuată: rolul \"" + item.name + "\" nu poate fi administrat de bot. Verifică ierarhia rolurilor.");
+            throw new Error("Preverificare esuata: rolul \"" + item.name + "\" nu poate fi administrat de bot. Verifica ierarhia.");
+        }
+    }
+
+    function checkOverwriteTargets(items, label) {
+        for (const overwrite of items || []) {
+            if (overwrite.target.type === "role" && !findRole(guild, overwrite.target) &&
+                !(overwrite.target.name && plannedRoleNames.has(overwrite.target.name))) {
+                throw new Error("Preverificare esuata: rolul " + (overwrite.target.name || overwrite.target.id) + " din " + label + " nu exista si nu este creat in plan.");
+            }
         }
     }
 
     for (const item of data.categories) {
-        const existing = guild.channels.cache.find(channel => channel.type === ChannelType.GuildCategory && channel.name === item.name);
+        const existing = channels.find(c => c.type === ChannelType.GuildCategory && c.name === item.name);
         if (existing && data.updateExisting && !existing.manageable) {
-            throw new Error("Preverificare eșuată: categoria \"" + item.name + "\" nu poate fi administrată de bot.");
+            throw new Error("Preverificare esuata: categoria \"" + item.name + "\" nu poate fi administrata de bot.");
         }
-        for (const overwrite of item.overwrites || []) {
-            if (overwrite.target.type === "role" && !findRole(guild, overwrite.target) &&
-                !(overwrite.target.name && plannedRoleNames.has(overwrite.target.name))) {
-                throw new Error("Preverificare eșuată: rolul din permisiunile categoriei \"" + item.name + "\" nu există și nu este creat în acest plan.");
-            }
-        }
+        checkOverwriteTargets(item.overwrites, "categoria " + item.name);
     }
 
     for (const item of data.channels) {
-        const existing = guild.channels.cache.find(channel => channel.name === item.name && channel.type === CHANNEL_TYPES[item.type]);
+        const existing = channels.find(c => c.name === item.name && c.type === CHANNEL_TYPES[item.type]);
         if (existing && data.updateExisting && !existing.manageable) {
-            throw new Error("Preverificare eșuată: canalul \"" + item.name + "\" nu poate fi administrat de bot.");
+            throw new Error("Preverificare esuata: canalul \"" + item.name + "\" nu poate fi administrat de bot.");
         }
         if (item.category && !plannedCategoryNames.has(item.category)) {
-            const parent = guild.channels.cache.get(item.category);
+            const parent = guild.channels.cache.get(item.category) ||
+                guild.channels.cache.find(c => c.type === ChannelType.GuildCategory && c.name === item.category);
             if (!parent || parent.type !== ChannelType.GuildCategory) {
-                throw new Error("Preverificare eșuată: categoria \"" + item.category + "\" nu există. Folosește numele unei categorii incluse în plan sau ID-ul unei categorii existente.");
+                throw new Error("Preverificare esuata: categoria \"" + item.category + "\" nu exista.");
             }
         }
-        for (const overwrite of item.overwrites || []) {
-            if (overwrite.target.type === "role" && !findRole(guild, overwrite.target) &&
-                !(overwrite.target.name && plannedRoleNames.has(overwrite.target.name))) {
-                throw new Error("Preverificare eșuată: rolul din permisiunile canalului \"" + item.name + "\" nu există și nu este creat în acest plan.");
-            }
-        }
+        checkOverwriteTargets(item.overwrites, "canalul " + item.name);
     }
+}
 
+async function executePlan(guild, data, actorId) {
+    await preflightPlan(guild, data);
+    const botMember = await guild.members.fetchMe();
     const reason = "ETC Architect — aprobat de Fondator " + actorId;
     const report = {
         createdRoles: [], updatedRoles: [], keptRoles: [],
@@ -213,16 +568,18 @@ async function executePlan(guild, data, actorId) {
 
     for (const item of data.roles) {
         let role = guild.roles.cache.find(r => r.name === item.name);
-        const options = {
-            name: item.name,
-            permissions: new PermissionsBitField(permissions(item.permissions, item.name)),
-            hoist: item.hoist === true,
-            mentionable: item.mentionable === true
-        };
-        if (item.color) options.color = colorValue(item.color);
+        // Actualizeaza numai campurile prezente in JSON.
+        // Campurile omise raman neschimbate pe rolurile existente.
+        const options = { name: item.name };
+        if (item.permissions !== undefined) {
+            options.permissions = new PermissionsBitField(item.permissions);
+        }
+        if (item.hoist !== undefined) options.hoist = item.hoist;
+        if (item.mentionable !== undefined) options.mentionable = item.mentionable;
+        if (item.color !== undefined) options.color = colorValue(item.color);
+        const isNew = !role;
 
-        const isNewRole = !role;
-        if (isNewRole) {
+        if (isNew) {
             role = await guild.roles.create({ ...options, reason });
             report.createdRoles.push(item.name);
         } else if (data.updateExisting) {
@@ -232,18 +589,21 @@ async function executePlan(guild, data, actorId) {
             report.keptRoles.push(item.name);
         }
 
-        // Nu muta roluri existente daca planul nu autorizeaza explicit actualizarea lor.
-        if (Number.isInteger(item.position) && (isNewRole || data.updateExisting)) {
+        if (Number.isInteger(item.position) && (isNew || data.updateExisting)) {
             const safe = Math.max(1, Math.min(item.position, maxPosition));
             if (safe !== item.position) report.warnings.push("Pozitia rolului " + item.name + " a fost limitata sub rolul botului.");
-            try { await role.setPosition(safe, { reason }); }
-            catch (error) { report.warnings.push("Pozitia rolului " + item.name + " nu a putut fi setata: " + error.message); }
+            try {
+                await role.setPosition(safe, { reason });
+            } catch (error) {
+                report.warnings.push("Pozitia rolului " + item.name + " nu a putut fi setata: " + error.message);
+            }
         }
     }
 
     for (const item of data.categories) {
         let category = guild.channels.cache.find(c => c.type === ChannelType.GuildCategory && c.name === item.name);
-        if (!category) {
+        const isNew = !category;
+        if (isNew) {
             category = await guild.channels.create({ name: item.name, type: ChannelType.GuildCategory, reason });
             report.createdCategories.push(item.name);
         } else if (data.updateExisting) {
@@ -252,27 +612,33 @@ async function executePlan(guild, data, actorId) {
             report.keptCategories.push(item.name);
         }
         categoryMap.set(item.name, category);
-        if (data.updateExisting || report.createdCategories.includes(item.name)) {
-            await applyOverwrites(category, guild, item.overwrites, reason);
-        }
+        if (isNew || data.updateExisting) await applyOverwrites(category, guild, item.overwrites, reason);
     }
 
     for (const item of data.channels) {
         let channel = guild.channels.cache.find(c => c.name === item.name && c.type === CHANNEL_TYPES[item.type]);
         let parent = null;
         if (item.category) {
-            parent = categoryMap.get(item.category) || guild.channels.cache.get(item.category);
+            parent = categoryMap.get(item.category) ||
+                guild.channels.cache.get(item.category) ||
+                guild.channels.cache.find(c => c.type === ChannelType.GuildCategory && c.name === item.category);
             if (!parent || parent.type !== ChannelType.GuildCategory) {
                 throw new Error("Categoria nu exista pentru canalul " + item.name + ": " + item.category);
             }
         }
 
-        const options = { name: item.name, type: CHANNEL_TYPES[item.type], parent: parent ? parent.id : undefined, reason };
+        const options = {
+            name: item.name,
+            type: CHANNEL_TYPES[item.type],
+            parent: parent ? parent.id : undefined,
+            reason
+        };
         if (item.topic !== undefined && item.type === "text") options.topic = item.topic;
         if (item.nsfw !== undefined && item.type === "text") options.nsfw = item.nsfw === true;
         if (Number.isInteger(item.slowmode) && item.type === "text") options.rateLimitPerUser = Math.max(0, Math.min(21600, item.slowmode));
 
-        if (!channel) {
+        const isNew = !channel;
+        if (isNew) {
             channel = await guild.channels.create(options);
             report.createdChannels.push(item.name);
         } else if (data.updateExisting) {
@@ -281,145 +647,283 @@ async function executePlan(guild, data, actorId) {
         } else {
             report.keptChannels.push(item.name);
         }
-        if (data.updateExisting || report.createdChannels.includes(item.name)) {
-            await applyOverwrites(channel, guild, item.overwrites, reason);
-        }
+        if (isNew || data.updateExisting) await applyOverwrites(channel, guild, item.overwrites, reason);
     }
+
     return report;
 }
 
-function list(title, values) {
-    return values.length
-        ? "**" + title + " (" + values.length + "):** " +
-          values.map(v => String.fromCharCode(96) + v + String.fromCharCode(96)).join(", ") + "\n"
-        : "";
+function listReport(title, values) {
+    return values.length ? title + " (" + values.length + "):\n" + values.map(value => "- " + value).join("\n") : "";
 }
 
-function reportText(r) {
+function executionReport(report) {
     return [
-        list("Roluri create", r.createdRoles), list("Roluri actualizate", r.updatedRoles), list("Roluri pastrate", r.keptRoles),
-        list("Categorii create", r.createdCategories), list("Categorii actualizate", r.updatedCategories), list("Categorii pastrate", r.keptCategories),
-        list("Canale create", r.createdChannels), list("Canale actualizate", r.updatedChannels), list("Canale pastrate", r.keptChannels),
-        list("Atentionari", r.warnings)
-    ].filter(Boolean).join("\n") || "Nu au fost necesare modificari.";
+        "EXECUTIE ETC ARCHITECT",
+        listReport("Roluri create", report.createdRoles),
+        listReport("Roluri actualizate", report.updatedRoles),
+        listReport("Roluri pastrate", report.keptRoles),
+        listReport("Categorii create", report.createdCategories),
+        listReport("Categorii actualizate", report.updatedCategories),
+        listReport("Categorii pastrate", report.keptCategories),
+        listReport("Canale create", report.createdChannels),
+        listReport("Canale actualizate", report.updatedChannels),
+        listReport("Canale pastrate", report.keptChannels),
+        listReport("Atentionari", report.warnings)
+    ].filter(Boolean).join("\n\n") || "Nu au fost necesare modificari.";
 }
 
-function summary(data) {
-    return "**Roluri:** " + data.roles.length +
-        "\n**Categorii:** " + data.categories.length +
-        "\n**Canale:** " + data.channels.length +
-        "\n**Actualizeaza elementele existente:** " + (data.updateExisting ? "DA" : "NU") +
-        (data.roles.length ? "\n\n**Roluri:** " + data.roles.map(x => x.name).join(", ") : "") +
-        (data.categories.length ? "\n**Categorii:** " + data.categories.map(x => x.name).join(", ") : "") +
-        (data.channels.length ? "\n**Canale:** " + data.channels.map(x => x.name).join(", ") : "");
+function requireActivePlan() {
+    if (!state.pendingPlan) throw new Error("Nu exista plan importat. Foloseste /architect importa.");
+    if (Date.now() > state.expiresAt) {
+        state.pendingPlan = null;
+        state.expiresAt = 0;
+        state.approved = false;
+        throw new Error("Planul a expirat. Importa din nou fisierul JSON.");
+    }
 }
 
-async function audit(guild, data) {
-    await guild.roles.fetch();
-    await guild.channels.fetch();
-    return {
-        roles: data.roles.filter(x => !guild.roles.cache.some(r => r.name === x.name)).map(x => x.name),
-        categories: data.categories.filter(x => !guild.channels.cache.some(c => c.type === ChannelType.GuildCategory && c.name === x.name)).map(x => x.name),
-        channels: data.channels.filter(x => !guild.channels.cache.some(c => c.name === x.name && c.type === CHANNEL_TYPES[x.type])).map(x => x.name)
-    };
+async function showHelp(interaction) {
+    const help = [
+        "ETC ARCHITECT — COMENZI DISPONIBILE",
+        "/architect status — starea botului si permisiunile sale.",
+        "/architect inspectie — inventar de roluri, categorii, canale si permisiuni; nu modifica nimic.",
+        "/architect roluri — lista rolurilor, pozitiilor si permisiunilor.",
+        "/architect canale — lista categoriilor si canalelor.",
+        "/architect permisiuni — raportul regulilor explicite ALLOW/DENY.",
+        "/architect audit — verificari automate si riscuri observabile.",
+        "/architect raport — descarca ultimul raport.",
+        "/architect importa — incarca un plan JSON.",
+        "/architect plan — afiseaza planul importat.",
+        "/architect previzualizeaza — simuleaza planul fara modificari.",
+        "/architect aprobare — afiseaza butoanele APROBA / RESPINGE.",
+        "/architect aplica — executa numai planul aprobat de Fondator.",
+        "/architect istoric — afiseaza istoricul actiunilor.",
+        "",
+        "PROTECTII: numai Fondatorul poate administra botul; nu sterge roluri/canale/categorii; nu acorda Administrator; executia cere aprobare explicita.",
+        "NOTA: inspectia si auditul citesc serverul; planul de configurare trebuie stabilit si importat inainte de executie."
+    ].join("\n");
+    return sendText(interaction, help, "etc-architect-comenzi.txt");
+}
+
+async function handleButton(interaction) {
+    if (!interaction.customId.startsWith("architect:")) return;
+    assertFounder(interaction);
+    const [, action, planId] = interaction.customId.split(":");
+
+    if (!state.pendingPlan || state.pendingPlan.id !== planId) {
+        return interaction.update({ content: "Acest plan nu mai este disponibil. Importa din nou planul.", components: [] });
+    }
+    if (Date.now() > state.expiresAt) {
+        state.pendingPlan = null;
+        state.expiresAt = 0;
+        state.approved = false;
+        addHistory("plan_expirat");
+        await saveState();
+        return interaction.update({ content: "Planul a expirat. Nu s-a executat nicio modificare.", components: [] });
+    }
+
+    if (action === "approve") {
+        state.approved = true;
+        addHistory("plan_aprobat", { planId, userId: interaction.user.id });
+        await saveState();
+        return interaction.update({
+            content: "PLAN APROBAT de Fondator. Inca nu s-a modificat nimic pe server. Pentru executie foloseste /architect aplica.",
+            components: []
+        });
+    }
+
+    if (action === "reject") {
+        addHistory("plan_respins", { planId, userId: interaction.user.id });
+        state.pendingPlan = null;
+        state.expiresAt = 0;
+        state.approved = false;
+        await saveState();
+        return interaction.update({ content: "Plan respins. Nu s-a modificat nimic pe server.", components: [] });
+    }
 }
 
 async function interactionHandler(interaction) {
-    if (!interaction.isChatInputCommand() || interaction.commandName !== "architect") return;
-
     try {
+        if (interaction.isButton()) return await handleButton(interaction);
+        if (!interaction.isChatInputCommand() || interaction.commandName !== "architect") return;
+
         assertFounder(interaction);
         const sub = interaction.options.getSubcommand();
         const guild = await client.guilds.fetch(GUILD_ID);
 
         if (sub === "status") {
-            await interaction.reply({
-                content: "ETC Architect ONLINE. Server: " + guild.name + ". Acces: numai Fondator. Executie doar dupa aprobare.",
-                ephemeral: true
-            });
-            return;
+            const me = await guild.members.fetchMe();
+            return replyPrivate(interaction,
+                "ETC Architect ONLINE. Server: " + guild.name + ". Acces: numai Fondator.\n" +
+                "Rol bot: " + me.roles.highest.name + ".\n" +
+                "Manage Roles: " + (me.permissions.has(FLAGS.ManageRoles) ? "DA" : "NU") +
+                " | Manage Channels: " + (me.permissions.has(FLAGS.ManageChannels) ? "DA" : "NU") + ".\n" +
+                "Plan importat: " + (state.pendingPlan ? "DA" : "NU") +
+                " | Aprobat: " + (state.approved ? "DA" : "NU") + ".\n" +
+                "Inspectie recenta: " + formatDate(state.lastInspectionAt)
+            );
         }
 
-        if (sub === "ajutor") {
-            await interaction.reply({
-                content: [
-                    "**ETC Architect**",
-                    "/architect importa — incarca JSON.",
-                    "/architect previzualizeaza — verifica planul.",
-                    "/architect aplica — executa dupa confirmare.",
-                    "/architect audit — verifica elementele.",
-                    "/architect status — verifica botul.",
-                    "Nu sterge roluri/canale/categorii. Administrator este interzis. Acces numai Fondator."
-                ].join("\n"),
-                ephemeral: true
-            });
-            return;
+        if (sub === "ajutor") return showHelp(interaction);
+
+        if (sub === "inspectie") {
+            await deferPrivate(interaction);
+            const result = await collectInspection(guild);
+            state.lastReport = { at: result.at, text: result.text, counts: result.counts, warnings: result.warnings };
+            state.lastInspectionAt = result.at;
+            addHistory("inspectie_completa", { counts: result.counts, warnings: result.warnings.length });
+            await saveState();
+            return sendText(interaction, result.text, "etc-architect-inspectie.txt");
+        }
+
+        if (sub === "roluri") {
+            await deferPrivate(interaction);
+            await guild.roles.fetch();
+            return sendText(interaction, rolesReport(guild), "etc-architect-roluri.txt");
+        }
+
+        if (sub === "canale") {
+            await deferPrivate(interaction);
+            await guild.channels.fetch();
+            return sendText(interaction, channelsReport(guild), "etc-architect-canale.txt");
+        }
+
+        if (sub === "permisiuni") {
+            await deferPrivate(interaction);
+            await Promise.all([guild.roles.fetch(), guild.channels.fetch()]);
+            return sendText(interaction, permissionsReport(guild), "etc-architect-permisiuni.txt");
+        }
+
+        if (sub === "audit") {
+            await deferPrivate(interaction);
+            const inspection = await collectInspection(guild);
+            const findings = generalAudit(inspection, guild);
+            const report = [
+                "ETC ARCHITECT — AUDIT GENERAL",
+                "Server: " + guild.name,
+                "Data: " + formatDate(inspection.at),
+                "Elemente: " + inspection.counts.roles + " roluri | " + inspection.counts.categories + " categorii | " + inspection.counts.channels + " canale",
+                "",
+                "CONSTATARI:",
+                ...(findings.length ? findings.map((item, index) => (index + 1) + ". " + item) : ["Nu au fost detectate probleme evidente de baza."]),
+                "",
+                "Auditul identifica riscuri tehnice observabile; nu presupune ce permisiuni doreste Fondatorul pentru fiecare rol."
+            ].join("\n");
+            state.lastReport = { at: inspection.at, text: report, counts: inspection.counts, warnings: findings };
+            state.lastInspectionAt = inspection.at;
+            addHistory("audit_general", { findings: findings.length });
+            await saveState();
+            return sendText(interaction, report, "etc-architect-audit.txt");
+        }
+
+        if (sub === "raport") {
+            if (!state.lastReport?.text) throw new Error("Nu exista raport. Ruleaza /architect inspectie sau /architect audit.");
+            return sendText(interaction, state.lastReport.text, "etc-architect-ultimul-raport.txt");
         }
 
         if (sub === "importa") {
-            await interaction.deferReply({ ephemeral: true });
+            await deferPrivate(interaction);
             const attachment = interaction.options.getAttachment("fisier", true);
             if (attachment.size > MAX_BYTES) throw new Error("Fisier prea mare. Limita: " + MAX_BYTES + " bytes.");
             const response = await fetch(attachment.url);
             if (!response.ok) throw new Error("Fisierul atasat nu a putut fi descarcat.");
             const raw = await response.text();
             let parsed;
-            try { parsed = JSON.parse(raw); }
-            catch { throw new Error("Fisierul nu contine JSON valid."); }
+            try { parsed = JSON.parse(raw); } catch { throw new Error("Fisierul nu contine JSON valid."); }
+            const data = validatePlan(parsed);
+            const id = crypto.randomUUID().slice(0, 12);
+            state.pendingPlan = { id, data, importedAt: nowIso(), importedBy: interaction.user.id };
+            state.expiresAt = Date.now() + APPROVAL_MS;
+            state.approved = false;
+            addHistory("plan_importat", { planId: id, roles: data.roles.length, categories: data.categories.length, channels: data.channels.length });
+            await saveState();
+            return interaction.editReply("Plan importat si validat.\n\n" + planSummary(data) + "\n\nUrmatorul pas: /architect previzualizeaza.");
+        }
 
-            plan = validate(parsed);
-            expiresAt = Date.now() + APPROVAL_MS;
-            lastReport = null;
-            await interaction.editReply("Plan importat si validat.\n" + summary(plan) + "\n\nUrmatorul pas: /architect previzualizeaza.");
-            return;
+        if (sub === "plan") {
+            requireActivePlan();
+            return sendText(interaction,
+                planSummary(state.pendingPlan.data) +
+                "\n\nID plan: " + state.pendingPlan.id +
+                "\nExpira: " + formatDate(state.expiresAt) +
+                "\nAprobat: " + (state.approved ? "DA" : "NU"),
+                "etc-architect-plan.txt"
+            );
         }
 
         if (sub === "previzualizeaza") {
-            if (!plan) throw new Error("Nu exista plan importat.");
-            if (Date.now() > expiresAt) throw new Error("Plan expirat. Importa din nou fisierul.");
-            await interaction.reply({
-                content: "**PREVIZUALIZARE — nu s-a modificat serverul**\n" + summary(plan) +
-                    "\n\nPentru executie: /architect aplica cu APROBA CONFIGURAREA.",
-                ephemeral: true
+            requireActivePlan();
+            const preview = "PREVIZUALIZARE — serverul NU a fost modificat\n\n" +
+                planSummary(state.pendingPlan.data) +
+                "\n\nExpira: " + formatDate(state.expiresAt) +
+                "\nDupa verificare, foloseste /architect aprobare.";
+            addHistory("plan_previzualizat", { planId: state.pendingPlan.id });
+            await saveState();
+            return sendText(interaction, preview, "etc-architect-previzualizare.txt");
+        }
+
+        if (sub === "aprobare") {
+            requireActivePlan();
+            const row = new ActionRowBuilder().addComponents(
+                new ButtonBuilder()
+                    .setCustomId("architect:approve:" + state.pendingPlan.id)
+                    .setLabel("APROBA PLANUL")
+                    .setStyle(ButtonStyle.Success),
+                new ButtonBuilder()
+                    .setCustomId("architect:reject:" + state.pendingPlan.id)
+                    .setLabel("RESPINGE PLANUL")
+                    .setStyle(ButtonStyle.Danger)
+            );
+            return interaction.reply({
+                content: "CONFIRMARE FONDATOR\n\n" + planSummary(state.pendingPlan.data) +
+                    "\n\nExpira: " + formatDate(state.expiresAt) +
+                    "\nAprobarea nu executa modificarile. Dupa aprobare va trebui sa folosesti /architect aplica.",
+                components: [row],
+                flags: MessageFlags.Ephemeral
             });
-            return;
         }
 
         if (sub === "aplica") {
-            if (interaction.options.getString("confirmare", true) !== "APROBA CONFIGURAREA") {
-                throw new Error("Confirmare incorecta. Scrie exact APROBA CONFIGURAREA.");
+            requireActivePlan();
+            if (!state.approved) throw new Error("Planul nu este aprobat. Foloseste /architect aprobare si apasa APROBA PLANUL.");
+            await deferPrivate(interaction);
+            const approvedPlan = state.pendingPlan;
+            try {
+                const result = await executePlan(guild, approvedPlan.data, interaction.user.id);
+                state.lastPlan = approvedPlan;
+                state.lastReport = { at: nowIso(), text: executionReport(result), counts: null, warnings: result.warnings };
+                state.pendingPlan = null;
+                state.expiresAt = 0;
+                state.approved = false;
+                addHistory("plan_executat", { planId: approvedPlan.id, report: result });
+                await saveState();
+                return sendText(interaction, "Executia s-a incheiat.\n\n" + executionReport(result) + "\n\nFoloseste /architect audit pentru verificare.", "etc-architect-executie.txt");
+            } catch (error) {
+                addHistory("eroare_executie", { planId: approvedPlan.id, error: error.message });
+                await saveState();
+                throw error;
             }
-            if (!plan) throw new Error("Nu exista plan importat.");
-            if (Date.now() > expiresAt) throw new Error("Aprobarea a expirat. Importa din nou si previzualizeaza.");
-            await interaction.deferReply({ ephemeral: true });
-
-            const approvedPlan = plan;
-            plan = null;
-            expiresAt = 0;
-            lastPlan = approvedPlan;
-            lastReport = await executePlan(guild, approvedPlan, interaction.user.id);
-
-            await interaction.editReply("Executia s-a incheiat.\n\n" + reportText(lastReport) + "\nFoloseste /architect audit pentru verificare.");
-            return;
         }
 
-        if (sub === "audit") {
-            const auditPlan = plan || lastPlan;
-            if (!auditPlan) throw new Error("Importa mai intai planul JSON.");
-            await interaction.deferReply({ ephemeral: true });
-            const result = await audit(guild, auditPlan);
-            const missing = result.roles.length + result.categories.length + result.channels.length;
-            await interaction.editReply(missing === 0
-                ? "Audit de prezenta: toate rolurile, categoriile si canalele din plan exista."
-                : "**Elemente lipsa: " + missing + "**\n" +
-                    list("Roluri", result.roles) + list("Categorii", result.categories) + list("Canale", result.channels));
+        if (sub === "istoric") {
+            const entries = state.history.slice(0, 25);
+            const report = [
+                "ETC ARCHITECT — ISTORIC",
+                entries.length ? "" : "Nu exista actiuni inregistrate.",
+                ...entries.map((entry, index) =>
+                    (index + 1) + ". " + formatDate(entry.at) + " | " + entry.action + " | " + JSON.stringify(entry.details || {})
+                )
+            ].join("\n");
+            return sendText(interaction, report, "etc-architect-istoric.txt");
         }
     } catch (error) {
+        console.error("Eroare ETC Architect:", error);
         const message = "ETC Architect: " + (error.message || "Eroare necunoscuta.");
         if (interaction.deferred || interaction.replied) {
-            await interaction.followUp({ content: message, ephemeral: true }).catch(() => {});
+            await interaction.followUp({ content: message, flags: MessageFlags.Ephemeral }).catch(() => {});
         } else {
-            await interaction.reply({ content: message, ephemeral: true }).catch(() => {});
+            await interaction.reply({ content: message, flags: MessageFlags.Ephemeral }).catch(() => {});
         }
     }
 }
@@ -434,16 +938,20 @@ client.once(Events.ClientReady, async ready => {
         });
         const guild = await ready.guilds.fetch(GUILD_ID);
         console.log("ETC ARCHITECT ONLINE: " + ready.user.tag + " | " + guild.name);
-        console.log("Comenzi slash inregistrate. Numai Fondatorul poate aproba executia.");
+        console.log("Comenzi slash inregistrate: status, ajutor, inspectie, roluri, canale, permisiuni, audit, raport, importa, plan, previzualizeaza, aprobare, aplica, istoric.");
+        console.log("Executie numai dupa aprobarea explicita a Fondatorului.");
     } catch (error) {
-        console.error("Initializare esuata:", error);
+        console.error("Initializare ETC Architect esuata:", error);
         process.exitCode = 1;
     }
 });
 
 client.on(Events.Error, error => console.error("Discord error:", error));
 
-client.login(TOKEN).catch(error => {
-    console.error("Autentificare esuata:", error);
-    process.exit(1);
-});
+(async () => {
+    await loadState();
+    client.login(TOKEN).catch(error => {
+        console.error("Autentificare ETC Architect esuata:", error);
+        process.exit(1);
+    });
+})();
