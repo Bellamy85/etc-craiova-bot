@@ -30,6 +30,34 @@ const MAX_BYTES = Number(process.env.MAX_CONFIG_BYTES || 262144);
 const APPROVAL_MS = Number(process.env.APPROVAL_TTL_MINUTES || 20) * 60000;
 const FLAGS = PermissionsBitField.Flags;
 
+// Roluri privilegiate care nu pot fi modificate sau vizate de Architect.
+const PROTECTED_ROLE_IDS = new Set([
+    "1583136575179460638", // Fondator
+    "1583355483958288488", // Vicepresedinte
+    "1584754069921079338", // ETC Guardian
+    "1583790789052338218"  // ETC Craiova
+]);
+
+// Architect nu distribuie privilegii administrative altor roluri sau prin overwrite-uri.
+// Aceste drepturi raman rezervate configurarii explicite de catre Fondator.
+const RESTRICTED_PERMISSION_NAMES = new Set([
+    "Administrator",
+    "ManageGuild",
+    "ManageRoles",
+    "ManageChannels",
+    "ManageWebhooks",
+    "ManageMessages",
+    "ManageThreads",
+    "ManageNicknames",
+    "ModerateMembers",
+    "KickMembers",
+    "BanMembers",
+    "ManageEvents",
+    "ManageGuildExpressions",
+    "ManageEmojisAndStickers",
+    "ViewAuditLog"
+]);
+
 for (const [name, value] of Object.entries({
     DISCORD_TOKEN: TOKEN,
     DISCORD_CLIENT_ID: CLIENT_ID,
@@ -483,7 +511,9 @@ function permissions(list, label) {
         if (typeof name !== "string" || !Object.prototype.hasOwnProperty.call(FLAGS, name)) {
             throw new Error("Permisiune Discord necunoscuta: " + String(name));
         }
-        if (name === "Administrator") throw new Error("Administrator nu poate fi distribuit prin configurarea automata.");
+        if (RESTRICTED_PERMISSION_NAMES.has(name)) {
+            throw new Error("Permisiunea " + name + " este protejata si nu poate fi distribuita de Architect. Configurarea ei necesita interventia explicita a Fondatorului.");
+        }
         return name;
     });
 }
@@ -496,8 +526,8 @@ function validateOverwrites(list, label) {
         if (!target || !["role", "member"].includes(target.type) || !(target.id || target.name)) {
             throw new Error(label + "[" + index + "] are o tinta invalida.");
         }
-        if (target.type === "member" && !target.id) {
-            throw new Error(label + "[" + index + "]: pentru membru este obligatoriu target.id.");
+        if (target.type === "member") {
+            throw new Error(label + "[" + index + "]: overwrite-urile directe pentru membri sunt dezactivate. Foloseste roluri; accesul Fondatorului nu trebuie modificat de planuri.");
         }
         const allow = permissions(item.allow, label + ".allow");
         const deny = permissions(item.deny, label + ".deny");
@@ -627,6 +657,9 @@ async function preflightPlan(guild, data) {
 
     for (const item of data.roles) {
         const existing = roles.find(role => role.name === item.name);
+        if (existing && data.updateExisting && PROTECTED_ROLE_IDS.has(existing.id)) {
+            throw new Error("Preverificare esuata: rolul \"" + item.name + "\" este protejat si nu poate fi modificat de ETC Architect.");
+        }
         if (existing && data.updateExisting && !existing.editable) {
             throw new Error("Preverificare esuata: rolul \"" + item.name + "\" nu poate fi administrat de bot. Verifica ierarhia.");
         }
@@ -634,8 +667,14 @@ async function preflightPlan(guild, data) {
 
     function checkOverwriteTargets(items, label) {
         for (const overwrite of items || []) {
-            if (overwrite.target.type === "role" && !findRole(guild, overwrite.target) &&
-                !(overwrite.target.name && plannedRoleNames.has(overwrite.target.name))) {
+            if (overwrite.target.type !== "role") {
+                throw new Error("Preverificare esuata: sunt permise numai tinte de tip rol pentru overwrite-uri.");
+            }
+            const targetRole = findRole(guild, overwrite.target);
+            if (targetRole && PROTECTED_ROLE_IDS.has(targetRole.id)) {
+                throw new Error("Preverificare esuata: rolul protejat " + targetRole.name + " nu poate fi tinta unui overwrite din " + label + ".");
+            }
+            if (!targetRole && !(overwrite.target.name && plannedRoleNames.has(overwrite.target.name))) {
                 throw new Error("Preverificare esuata: rolul " + (overwrite.target.name || overwrite.target.id) + " din " + label + " nu exista si nu este creat in plan.");
             }
         }
