@@ -412,7 +412,8 @@ client.on(Events.InteractionCreate, async interaction => {
         }
         if (sub === "audit") {
             await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-            if (!interaction.guild.members.me?.permissions.has(FLAGS.ViewAuditLog)) {
+            const guardianMember = await interaction.guild.members.fetchMe();
+            if (!guardianMember.permissions.has(FLAGS.ViewAuditLog)) {
                 return interaction.editReply("Lipseste permisiunea View Audit Log. Cere Fondatorului sa o acorde rolului Guardian; comanda nu poate citi jurnalul.");
             }
             const logs = await interaction.guild.fetchAuditLogs({ limit: 20 });
