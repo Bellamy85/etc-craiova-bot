@@ -154,7 +154,7 @@ async function inspectGuild(guild) {
     for (const role of sortedRoles) {
         if (role.id === guild.id) continue;
         const risk = getRiskPermissions(role);
-        if (role.permissions.has(FLAGS.Administrator) && role.id !== OWNER_ID) {
+        if (role.permissions.has(FLAGS.Administrator) && role.id !== "1583136575179460638") {
             findings.push("CRITIC: rolul „" + role.name + "” are Administrator (ID " + role.id + ").");
         } else if (risk.length) {
             findings.push("RIDICAT: rolul „" + role.name + "” are: " + risk.join(", ") + ".");
@@ -283,6 +283,24 @@ client.on(Events.GuildRoleUpdate, async (oldRole, newRole) => {
     }
 });
 
+client.on(Events.GuildMemberUpdate, async (oldMember, newMember) => {
+    if (newMember.guild.id !== GUILD_ID) return;
+    const added = newMember.roles.cache.filter(role => !oldMember.roles.cache.has(role.id));
+    const removed = oldMember.roles.cache.filter(role => !newMember.roles.cache.has(role.id));
+    const sensitiveAdded = added.filter(role =>
+        PROTECTED_ROLE_IDS.has(role.id) || getRiskPermissions(role).length > 0
+    );
+    const sensitiveRemoved = removed.filter(role => PROTECTED_ROLE_IDS.has(role.id));
+    if (sensitiveAdded.size || sensitiveRemoved.size) {
+        await alertOnce("member-roles-" + newMember.id + "-" + newMember.roles.cache.map(r => r.id).sort().join(","),
+            "ROLURI SENSIBILE ATRIBUITE / RETRASE",
+            "Membru: " + newMember.user.tag + " (ID " + newMember.id + ")" +
+            "\nRoluri sensibile adaugate: " + (sensitiveAdded.map(r => r.name).join(", ") || "niciunul") +
+            "\nRoluri protejate retrase: " + (sensitiveRemoved.map(r => r.name).join(", ") || "niciunul") +
+            "\nVerificati audit log pentru actor si motiv. Guardian nu modifica rolurile.");
+    }
+});
+
 client.on(Events.GuildRoleDelete, async role => {
     if (role.guild.id !== GUILD_ID) return;
     await alertOnce("role-delete-" + role.id, PROTECTED_ROLE_IDS.has(role.id) ? "ROL PRIVILEGIAT ȘTERS" : "ROL ȘTERS",
@@ -306,7 +324,7 @@ client.on(Events.ChannelUpdate, async (oldChannel, newChannel) => {
     if (newChannel.guildId !== GUILD_ID) return;
     const oldOverwrites = oldChannel.permissionOverwrites?.cache;
     const newOverwrites = newChannel.permissionOverwrites?.cache;
-    if (oldOverwrites && newOverwrites && oldOverwrites.map(x => x.toJSON()).toString() !== newOverwrites.map(x => x.toJSON()).toString()) {
+    if (oldOverwrites && newOverwrites && JSON.stringify(oldOverwrites.map(x => x.toJSON())) !== JSON.stringify(newOverwrites.map(x => x.toJSON()))) {
         await alertOnce("channel-overwrite-" + newChannel.id + "-" + Date.now().toString().slice(0, -4),
             "PERMISIUNI CANAL MODIFICATE",
             "Canal: #" + newChannel.name + "\nID: " + newChannel.id +
