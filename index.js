@@ -1858,7 +1858,7 @@ async function raspundeCuGroq(canal, mesajClient) {
                 : 'user',
             content: mesaj.author.id === client.user.id
                 ? mesaj.content.replace(
-                    '🤖 **ETC CRAIOVA – ASISTENT VIRTUAL**\n\n',
+                    '🤖 \*\*ETC CRAIOVA – ASISTENT VIRTUAL\*\*\n\n',
                     ''
                 ).slice(0, 2000)
                 : mesaj.content.slice(0, 2000)
