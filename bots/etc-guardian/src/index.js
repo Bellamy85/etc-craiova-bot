@@ -1,6 +1,7 @@
 "use strict";
 
-if (!process.env.DISCORD_TOKEN) require("dotenv").config();
+// ETC Guardian rulează ca proces separat și nu încarcă .env-ul comun.
+// Autentificarea este permisă exclusiv prin GUARDIAN_DISCORD_TOKEN.
 
 const {
     Client,
@@ -19,11 +20,9 @@ const {
 const fs = require("node:fs/promises");
 const path = require("node:path");
 
-const TOKEN_RAW = process.env.GUARDIAN_DISCORD_TOKEN || process.env.DISCORD_TOKEN;
-const TOKEN = String(TOKEN_RAW || "").trim().replace(/^["']|["']$/g, "");
-const CLIENT_ID = process.env.GUARDIAN_DISCORD_CLIENT_ID || process.env.DISCORD_CLIENT_ID || "1584738011826880645";
-const GUILD_ID = process.env.GUARDIAN_DISCORD_GUILD_ID || process.env.DISCORD_GUILD_ID || "1583092125204218040";
-const OWNER_ID = process.env.GUARDIAN_DISCORD_OWNER_ID || process.env.DISCORD_OWNER_ID || "1433505168712012017";
+const TOKEN = String(process.env.GUARDIAN_DISCORD_TOKEN || "").trim().replace(/^["']|["']$/g, "");
+const CLIENT_ID = process.env.GUARDIAN_DISCORD_CLIENT_ID || "1584738011826880645";
+const GUILD_ID = process.env.GUARDIAN_DISCORD_GUILD_ID || "1583092125204218040";
 const NOTIFICATION_CHANNEL_ID = process.env.GUARDIAN_NOTIFICATION_CHANNEL_ID || "1586106458725027991";
 const SCAN_INTERVAL_HOURS = Math.max(1, Number(process.env.GUARDIAN_SCAN_INTERVAL_HOURS || 3));
 const FLAGS = PermissionsBitField.Flags;
@@ -33,10 +32,16 @@ const STATE_FILE = path.join(DATA_DIR, "guardian-state.json");
 for (const [name, value] of Object.entries({
     GUARDIAN_DISCORD_TOKEN: TOKEN,
     GUARDIAN_DISCORD_CLIENT_ID: CLIENT_ID,
-    GUARDIAN_DISCORD_GUILD_ID: GUILD_ID,
-    GUARDIAN_DISCORD_OWNER_ID: OWNER_ID
+    GUARDIAN_DISCORD_GUILD_ID: GUILD_ID
 })) {
-    if (!value) throw new Error("Lipseste variabila obligatorie: " + name);
+    if (!value) {
+        console.error("[GUARDIAN] Configurare incompleta: lipseste " + name + ".");
+        process.exit(78);
+    }
+}
+if (/^Bot\s+/i.test(TOKEN)) {
+    console.error("[GUARDIAN] GUARDIAN_DISCORD_TOKEN trebuie sa fie tokenul Bot brut, fara prefixul 'Bot '.");
+    process.exit(78);
 }
 if (!Number.isFinite(SCAN_INTERVAL_HOURS) || SCAN_INTERVAL_HOURS < 1) {
     throw new Error("GUARDIAN_SCAN_INTERVAL_HOURS trebuie sa fie cel putin 1.");
@@ -130,11 +135,9 @@ function assertFounder(interaction) {
     if (!interaction.inGuild() || interaction.guildId !== GUILD_ID) {
         throw new Error("Comanda este disponibila numai pe serverul ETC Craiova.");
     }
-    // OWNER_ID este identitatea Fondatorului configurata de administrator.
-    // Nu conditionam accesul si de guild.ownerId: cele doua ID-uri pot diferi
-    // daca proprietatea serverului Discord a fost transferata sau configurata separat.
-    if (interaction.user.id !== OWNER_ID) {
-        throw new Error("Acces refuzat. Numai Fondatorul configurat poate folosi comenzile Guardian.");
+    // Comenzile administrative raman exclusiv pentru proprietarul actual al serverului.
+    if (interaction.guild.ownerId !== interaction.user.id) {
+        throw new Error("Acces refuzat. Numai proprietarul serverului poate folosi comenzile Guardian.");
     }
 }
 async function replyPrivate(interaction, content, files = []) {
@@ -476,9 +479,6 @@ client.once(Events.ClientReady, async ready => {
         const me = await guild.members.fetchMe();
         console.log("ETC GUARDIAN ONLINE: " + ready.user.tag + " | " + guild.name);
         console.log("[GUARDIAN] Aplicatie: " + CLIENT_ID + " | Server: " + GUILD_ID);
-        if (guild.ownerId !== OWNER_ID) {
-            console.warn("[GUARDIAN] ATENTIE: OWNER_ID configurat nu coincide cu proprietarul Discord al serverului. Comenzile raman restrictionate la OWNER_ID: " + OWNER_ID);
-        }
         console.log("[GUARDIAN] Monitorizare pornita; nicio modificare automata a serverului.");
         await sendNotice("ONLINE", "Bot: " + ready.user.tag + "\nServer: " + guild.name +
             "\nRol principal: " + me.roles.highest.name + " | pozitie " + me.roles.highest.position +
@@ -509,6 +509,10 @@ process.once("SIGINT", shutdown);
 process.once("SIGTERM", shutdown);
 
 loadState().then(() => client.login(TOKEN)).catch(error => {
+    if (error?.code === "TokenInvalid" || /token invalid/i.test(String(error?.message || ""))) {
+        console.error("[GUARDIAN] Discord a respins GUARDIAN_DISCORD_TOKEN (TokenInvalid). Verifica tokenul Bot al aplicatiei ETC Guardian in FadeHost.");
+        process.exit(78);
+    }
     console.error("[GUARDIAN] Autentificare esuata:", error);
     process.exit(1);
 });
