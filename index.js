@@ -1857,10 +1857,7 @@ async function raspundeCuGroq(canal, mesajClient) {
                 ? 'assistant'
                 : 'user',
             content: mesaj.author.id === client.user.id
-                ? mesaj.content.replace(
-                    '🤖 **ETC CRAIOVA – ASISTENT VIRTUAL**\n\n',
-                    ''
-                ).slice(0, 2000)
+                ? mesaj.content.replace(/^🤖 **ETC CRAIOVA – (?:ASISTENT VIRTUAL|ASISTENTUL COMUNITĂȚII)**\n\n/, '').slice(0, 2000)
                 : mesaj.content.slice(0, 2000)
         }));
 
@@ -1925,7 +1922,7 @@ function normalizeazaTextModerare(value) {
     return String(value || "")
         .toLowerCase()
         .normalize("NFD")
-        .replace(/[\\u0300-\\u036f]/g, "")
+        .replace(/[\u0300-\u036f]/g, "")
         .replace(/[@4]/g, "a")
         .replace(/[3]/g, "e")
         .replace(/[1!|]/g, "i")
@@ -1933,7 +1930,7 @@ function normalizeazaTextModerare(value) {
         .replace(/[$5]/g, "s")
         .replace(/[7]/g, "t")
         .replace(/[^a-z0-9]+/g, " ")
-        .replace(/\\s+/g, " ")
+        .replace(/\s+/g, " ")
         .trim();
 }
 
