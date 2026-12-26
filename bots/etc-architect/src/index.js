@@ -1331,7 +1331,13 @@ async function interactionHandler(interaction) {
             const role = interaction.options.getRole("rol", true);
             const allowedName = /client|membru|artist|fidel|verificat/i.test(role.name);
             const protectedIds = new Set(["1583136575179460638","1583355483958288488","1583790789052338218","1584754069921079338","1585281467884507300"]);
-            const dangerous = [FLAGS.Administrator, FLAGS.ManageGuild, FLAGS.ManageRoles, FLAGS.ManageChannels, FLAGS.ManageWebhooks, FLAGS.BanMembers, FLAGS.KickMembers, FLAGS.ModerateMembers];
+            const dangerous = [
+                FLAGS.Administrator, FLAGS.ManageGuild, FLAGS.ManageRoles, FLAGS.ManageChannels,
+                FLAGS.ManageWebhooks, FLAGS.ManageGuildExpressions, FLAGS.ManageEmojisAndStickers,
+                FLAGS.ManageMessages, FLAGS.ManageThreads, FLAGS.ManageEvents, FLAGS.ManageNicknames,
+                FLAGS.MentionEveryone, FLAGS.CreateInstantInvite, FLAGS.ViewAuditLog,
+                FLAGS.BanMembers, FLAGS.KickMembers, FLAGS.ModerateMembers
+            ];
             const me = await guild.members.fetchMe();
             if (user.bot) throw new Error("Aceasta comanda atribuie roluri doar membrilor umani.");
             if (!allowedName || protectedIds.has(role.id) || role.managed || !role.editable || role.position >= me.roles.highest.position || dangerous.some(flag => role.permissions.has(flag))) {
