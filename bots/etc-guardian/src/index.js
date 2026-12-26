@@ -158,7 +158,16 @@ async function inspectGuild(guild) {
     ]);
     const findings = [];
     const roleLines = [];
-    const sortedRoles = [...roles.values()].sort((a, b) => b.position - a.position);
+
+    // Discord poate returna intrari nule in colectii; le ignoram inainte de accesarea proprietatilor.
+    const validRoles = [...roles.values()].filter(role =>
+        role && typeof role.id === "string" && typeof role.position === "number"
+    );
+    const validChannels = [...channels.values()].filter(channel =>
+        channel && typeof channel.type === "number"
+    );
+
+    const sortedRoles = validRoles.sort((a, b) => b.position - a.position);
     for (const role of sortedRoles) {
         if (role.id === guild.id) continue;
         const risk = getRiskPermissions(role);
@@ -173,8 +182,11 @@ async function inspectGuild(guild) {
         }
     }
 
-    const guardianHighestRole = me.roles.highest;
-    if (!me.roles.cache.has("1584754069921079338")) {
+    const guardianHighestRole = me.roles?.highest ?? null;
+    if (!guardianHighestRole) {
+        findings.push("CONFIGURARE: nu s-a putut identifica rolul principal al botului Guardian.");
+    }
+    if (!me.roles?.cache?.has("1584754069921079338")) {
         findings.push("CONFIGURARE: membrul bot ETC Guardian nu are rolul ETC Guardian configurat.");
     }
     const expectedHierarchy = [
@@ -189,6 +201,7 @@ async function inspectGuild(guild) {
             findings.push("CONFIGURARE: rolul protejat " + expected.label + " nu a fost gasit (ID " + expected.id + ").");
             continue;
         }
+        if (!guardianHighestRole) continue;
         const comparison = role.comparePositionTo(guardianHighestRole);
         const valid = expected.relation === "above" ? comparison > 0 : comparison < 0;
         if (!valid) {
@@ -206,20 +219,28 @@ async function inspectGuild(guild) {
         findings.push("CRITIC: @everyone are permisiunea Administrator.");
     }
 
-    const categories = [...channels.values()].filter(c => c.type === ChannelType.GuildCategory);
-    const textChannels = [...channels.values()].filter(c => c.type !== ChannelType.GuildCategory);
-    const inaccessible = textChannels.filter(c => !c.permissionsFor(me)?.has(FLAGS.ViewChannel));
+    const categories = validChannels.filter(channel => channel.type === ChannelType.GuildCategory);
+    const textChannels = validChannels.filter(channel => channel.type !== ChannelType.GuildCategory);
+    const inaccessible = textChannels.filter(channel => {
+        try {
+            return !channel.permissionsFor(me)?.has(FLAGS.ViewChannel);
+        } catch {
+            return true;
+        }
+    });
     if (inaccessible.length) {
         findings.push("ACCES: Guardian nu poate vedea " + inaccessible.length + " canale; verificarea permisiunilor acestora poate fi incompleta.");
     }
 
+    const highestRoleName = guardianHighestRole?.name ?? "necunoscut";
+    const highestRolePosition = guardianHighestRole?.position ?? "necunoscuta";
     const lines = [
         "ETC GUARDIAN — RAPORT DE SECURITATE",
         "Server: " + guild.name + " (" + guild.id + ")",
         "Data: " + dateText(now()),
         "Bot: " + client.user.tag + " | ID " + client.user.id,
-        "Rol principal Guardian: " + me.roles.highest.name + " | pozitie " + me.roles.highest.position,
-        "Total: " + roles.size + " roluri | " + categories.length + " categorii | " + textChannels.length + " canale",
+        "Rol principal Guardian: " + highestRoleName + " | pozitie " + highestRolePosition,
+        "Total: " + validRoles.length + " roluri | " + categories.length + " categorii | " + textChannels.length + " canale",
         "",
         "ROLURI PRIVILEGIATE PROTEJATE:"
     ];
@@ -229,7 +250,7 @@ async function inspectGuild(guild) {
     lines.push("", "LIMITA: inspectia este numai in citire. Guardian nu modifica roluri, permisiuni, canale, membri sau alti boți. Nu poate garanta protectie absoluta si nu poate detecta compromiterea conturilor/tokenurilor din Discord.");
     return {
         at: now(),
-        counts: { roles: roles.size, categories: categories.length, channels: textChannels.length },
+        counts: { roles: validRoles.length, categories: categories.length, channels: textChannels.length },
         findings,
         text: lines.join("\n")
     };
