@@ -1847,9 +1847,8 @@ async function raspundeCuGroq(canal, mesajClient) {
 
             const esteRaspunsAI =
                 mesaj.author.id === client.user.id &&
-                mesaj.content.startsWith(
-                    '🤖 **ETC CRAIOVA – ASISTENT VIRTUAL**'
-                );
+                (mesaj.content.startsWith('🤖 **ETC CRAIOVA – ASISTENT VIRTUAL**') ||
+                 mesaj.content.startsWith('🤖 **ETC CRAIOVA – ASISTENTUL COMUNITĂȚII**'));
 
             return esteClient || esteRaspunsAI;
         })
@@ -1944,7 +1943,7 @@ const TERMENI_OBSCENI = new Set([
     "futu", "futu ti", "cacat", "rahat", "coaie", "cur", "curva",
     "curve", "curvelor", "labagiu", "labagioaica", "jegos", "jegule",
     "boule", "idiotule", "proasto", "prostule", "tampit", "tampito",
-    "cretinule", "retardat", "retardata", "handicapatule"
+    "cretinule", "retardat", "retardata", "handicapatule", "putit", "putita", "putiti", "imputit", "imputita"
 ]);
 
 const EXPRESII_OBSCENE = [
