@@ -2513,20 +2513,37 @@ function pornesteETCGuardian() {
         return;
     }
 
-    const tokenGuardian = process.env.GUARDIAN_DISCORD_TOKEN;
+    const tokenGuardian = String(process.env.GUARDIAN_DISCORD_TOKEN || '')
+        .trim()
+        .replace(/^["']|["']$/g, '');
+
     if (!tokenGuardian) {
-        console.error('[GAZDUIRE COMUNĂ] ETC Guardian nu pornește: lipsește GUARDIAN_DISCORD_TOKEN.');
+        console.error('[GAZDUIRE COMUNĂ] ETC Guardian nu pornește: GUARDIAN_DISCORD_TOKEN lipsește sau este gol.');
+        return;
+    }
+    if (/^Bot\s+/i.test(tokenGuardian)) {
+        console.error('[GAZDUIRE COMUNĂ] ETC Guardian nu pornește: GUARDIAN_DISCORD_TOKEN trebuie să conțină tokenul Bot brut, fără prefixul „Bot ”.');
         return;
     }
 
     const guardianPath = path.join(__dirname, 'bots', 'etc-guardian', 'src', 'index.js');
-    const guardianEnv = {
-        ...process.env,
-        DISCORD_TOKEN: tokenGuardian,
-        DISCORD_CLIENT_ID: process.env.GUARDIAN_DISCORD_CLIENT_ID || '1584738011826880645',
-        DISCORD_GUILD_ID: process.env.GUARDIAN_DISCORD_GUILD_ID || '1583092125204218040',
-        DISCORD_OWNER_ID: process.env.GUARDIAN_DISCORD_OWNER_ID || '1433505168712012017'
-    };
+
+    // Proces izolat: transmite numai variabilele de sistem necesare și setările
+    // dedicate Guardian. Niciun token generic sau secret al celorlalți boți nu este moștenit.
+    const guardianEnv = {};
+    for (const key of [
+        'PATH', 'HOME', 'TMPDIR', 'TMP', 'TEMP', 'NODE_ENV', 'NODE_OPTIONS',
+        'NODE_PATH', 'TZ', 'LANG', 'LC_ALL',
+        'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY',
+        'http_proxy', 'https_proxy', 'all_proxy', 'no_proxy'
+    ]) {
+        if (process.env[key]) guardianEnv[key] = process.env[key];
+    }
+    guardianEnv.GUARDIAN_DISCORD_TOKEN = tokenGuardian;
+    guardianEnv.GUARDIAN_DISCORD_CLIENT_ID = process.env.GUARDIAN_DISCORD_CLIENT_ID || '1584738011826880645';
+    guardianEnv.GUARDIAN_DISCORD_GUILD_ID = process.env.GUARDIAN_DISCORD_GUILD_ID || '1583092125204218040';
+    guardianEnv.GUARDIAN_NOTIFICATION_CHANNEL_ID = process.env.GUARDIAN_NOTIFICATION_CHANNEL_ID || '1586106458725027991';
+    guardianEnv.GUARDIAN_SCAN_INTERVAL_HOURS = process.env.GUARDIAN_SCAN_INTERVAL_HOURS || '3';
 
     console.log('[GAZDUIRE COMUNĂ] Pornesc ETC Guardian ca proces separat.');
     guardianProcess = fork(guardianPath, [], {
@@ -2544,6 +2561,13 @@ function pornesteETCGuardian() {
         if (guardianProcess === currentProcess) guardianProcess = null;
         console.error(`[ETC GUARDIAN] Proces închis (cod=${code}, semnal=${signal || 'niciunul'}).`);
         if (guardianShuttingDown) return;
+
+        // Codul 78 indică o configurație de autentificare invalidă.
+        // Nu relansăm la nesfârșit până când tokenul dedicat nu este corectat.
+        if (code === 78) {
+            console.error('[ETC GUARDIAN] Repornirea automată este suspendată: verifică tokenul și setările dedicate Guardian în FadeHost.');
+            return;
+        }
 
         console.error('[ETC GUARDIAN] Reîncerc pornirea în 15 secunde.');
         guardianRestartTimer = setTimeout(pornesteETCGuardian, 15000);
