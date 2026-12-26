@@ -1828,6 +1828,15 @@ async function actualizeazaMesajStatistici() {
 // ASISTENT INTELIGENT GROQ
 // ======================================================
 
+function normalizeazaRaspunsETC(value) {
+    return String(value || '')
+        .replace(/\\n/g, '\n')
+        .replace(/^(?:🤖\s*)?(?:\*\*)?ETC CRAIOVA\s*[–-]\s*(?:ASISTENTUL COMUNITĂȚII|ASISTENT VIRTUAL)(?:\*\*)?\s*/i, '')
+        .replace(/^(?:🤖\s*)?(?:\*\*)?ETC CRAIOVA\s*[–-]\s*(?:ASISTENTUL COMUNITĂȚII|ASISTENT VIRTUAL)(?:\*\*)?\s*/i, '')
+        .trim()
+        .slice(0, 1900);
+}
+
 async function raspundeCuGroq(canal, mesajClient) {
     if (!process.env.GROQ_API_KEY) {
         throw new Error('GROQ_API_KEY nu este configurată în FadeHost.');
@@ -1884,8 +1893,8 @@ async function raspundeCuGroq(canal, mesajClient) {
                         role: 'system',
                         content:
                             'Ești ETC Craiova, asistentul oficial și coordonatorul comunității Evermore Tattoo Craiova. ' +
-                            'Răspunzi la fiecare mesaj uman primit în canalele comunității, inclusiv mesaje scurte, întrebări incomplete, greșeli de scriere, fără diacritice, argou și exprimări neclare. Nu cere utilizatorului să folosească o comandă slash. ' +
-                            'Încearcă să înțelegi intenția; dacă nu este clară, pune o singură întrebare scurtă de clarificare. Răspunde în limba utilizatorului, politicos, natural și concis. ' +
+                            'Răspunzi numai când un membru te adresează explicit prin mențiunea directă @ETC Craiova sau când îi răspunzi într-un tichet privat valid. Nu interveni în conversațiile dintre membri și nu răspunde mesajelor adresate altor membri sau altor boți. Nu cere utilizatorului să folosească o comandă slash. ' +
+                            'Încearcă să înțelegi intenția; dacă nu este clară, pune o singură întrebare scurtă de clarificare. Detectează automat limba mesajului și răspunde în aceeași limbă, inclusiv pentru limbi mai puțin comune; dacă limba nu poate fi identificată, cere o clarificare scurtă. Răspunde politicos, natural și concis. Nu adăuga titluri, prezentări sau semnături precum «ETC CRAIOVA – ASISTENTUL COMUNITĂȚII» în corpul răspunsului. ' +
                             'Ajuți cu serviciile, consultațiile, programările, tichetele, informațiile comunității și direcționarea solicitărilor. ' +
                             'Nu inventa servicii, prețuri, adrese, program, disponibilitate, reguli sau acțiuni. Dacă informația lipsește, spune clar că trebuie confirmată de Fondator. ' +
                             'ETC Craiova coordonează comunitatea și comunicarea dintre boți. ETC Architect gestionează partea tehnică a serverului; ETC Guardian monitorizează securitatea și activitatea suspectă; ETC Security gestionează verificarea membrilor și controlul accesului. Nu pretinde că ai controlat sau comandat efectiv un alt bot dacă nu există confirmare tehnică. ' +
@@ -2055,11 +2064,12 @@ async function proceseazaMesajClient(message) {
             try {
                 await canal.sendTyping();
 
-                const raspunsAI = await raspundeCuGroq(canal, message);
+                const raspunsAI = normalizeazaRaspunsETC(
+                    await raspundeCuGroq(canal, message)
+                );
 
                 await canal.send({
-                    content:
-                        `🤖 **ETC CRAIOVA – ASISTENT VIRTUAL**\n\n${raspunsAI}`,
+                    content: raspunsAI,
                     allowedMentions: { parse: [] }
                 });
 
@@ -2101,14 +2111,19 @@ async function proceseazaMesajComunitate(message) {
     if (message.author.bot || message.webhookId) return;
     if (!message.content?.trim()) return;
 
-    // Moderarea are prioritate: mesajele obscene nu ajung la asistentul AI.
-    if (await modereazaMesaj(message)) return;
-
     // Tichetele au fluxul lor privat, notificari si context separat.
     if (esteTichet(message.channel)) {
+        if (await modereazaMesaj(message)) return;
         await proceseazaMesajClient(message);
         return;
     }
+
+    // În spațiul public, ETC Craiova intervine numai când este menționat direct.
+    // Conversațiile dintre membri sau adresate altor boți rămân neatinse.
+    if (!client.user || !message.mentions.has(client.user.id)) return;
+
+    // Moderarea publică se aplică numai mesajelor adresate explicit botului.
+    if (await modereazaMesaj(message)) return;
 
     if (!message.channel.isTextBased() || typeof message.channel.send !== "function") return;
 
@@ -2117,9 +2132,11 @@ async function proceseazaMesajComunitate(message) {
     const current = previous.catch(() => {}).then(async () => {
         try {
             await message.channel.sendTyping();
-            const answer = await raspundeCuGroq(message.channel, message);
+            const answer = normalizeazaRaspunsETC(
+                await raspundeCuGroq(message.channel, message)
+            );
             await message.reply({
-                content: "🤖 **ETC CRAIOVA – ASISTENTUL COMUNITĂȚII**\\n\\n" + answer,
+                content: answer,
                 allowedMentions: { repliedUser: false, parse: [] }
             });
             console.log("[AI COMUNITATE] Răspuns trimis în #" + message.channel.name + ".");
