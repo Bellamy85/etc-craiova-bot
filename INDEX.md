@@ -1,50 +1,74 @@
 # ETC Craiova — Index proiect și găzduire comună
 
-**Versiune:** 1.3.0  
-**Aplicație FadeHost:** ETC Craiova — Node.js Starter  
+**Versiune:** 1.4.0  
+**Aplicație:** FadeHost — Node.js Starter  
 **Repository:** `Bellamy85/etc-craiova-bot`  
-**Ramură activă pentru integrare:** `feature/etc-shared-hosting-architect-2026-12-23`
+**Ramură:** `feature/etc-shared-hosting-architect-2026-12-23`
 
 ## Scop
-ETC Craiova este procesul principal și coordonatorul comunității Evermore Tattoo Craiova. Aplicația găzduiește procese Discord separate pentru boții configurați, fiecare cu identitatea și tokenul propriu.
+
+ETC Craiova este procesul principal și coordonatorul comunității Evermore Tattoo Craiova. Găzduiește procese Discord separate, fiecare cu propriul token și propria identitate.
 
 ## Boți găzduiți
-- **ETC Craiova** — procesul principal; răspunde în comunitate, gestionează conversația AI și aplică prima etapă de moderare a limbajului.
-- **ETC Architect** — proces separat pentru inspecția și administrarea tehnică a serverului; generatorul de planuri cere aprobarea Fondatorului înainte de aplicare.
-- **ETC Guardian** — proces separat pentru monitorizare și alerte de securitate. Autentificarea și pornirea sa trebuie confirmate din logurile FadeHost; nu se consideră funcțional doar pentru că există codul.
+
+- **ETC Craiova:** comunicare cu membrii, asistență AI, meniuri, programări, tichete și moderare inițială.
+- **ETC Architect:** inspecție și administrare tehnică; planurile generate necesită aprobarea Fondatorului.
+- **ETC Guardian:** monitorizare și alerte de securitate; autentificarea sa este încă în curs de diagnosticare.
 
 ## Variabile FadeHost
-- `DISCORD_TOKEN` — tokenul privat ETC Craiova.
-- `ARCHITECT_DISCORD_TOKEN` — tokenul privat ETC Architect.
-- `GUARDIAN_DISCORD_TOKEN` — tokenul privat ETC Guardian.
-- Pentru fiecare proces pot exista variabile distincte `*_DISCORD_CLIENT_ID`, `*_DISCORD_GUILD_ID` și `*_DISCORD_OWNER_ID`, dacă sunt folosite de cod.
 
-Tokenurile se păstrează exclusiv în variabilele private FadeHost. Nu se introduc în GitHub, mesaje Discord sau conversații.
+- `DISCORD_TOKEN` — ETC Craiova.
+- `ARCHITECT_DISCORD_TOKEN` — ETC Architect.
+- `GUARDIAN_DISCORD_TOKEN` — ETC Guardian.
+- Variabilele `*_DISCORD_CLIENT_ID`, `*_DISCORD_GUILD_ID` și `*_DISCORD_OWNER_ID` configurează identitatea fiecărui proces, dacă sunt utilizate de cod.
 
-## Pornire și protecție
+Tokenurile rămân exclusiv în variabilele private FadeHost.
+
+## Arhitectura pornirii
+
 - ETC Craiova pornește ca proces principal.
-- Architect și Guardian sunt lansate ca procese Node.js separate de gazda comună.
-- Procesele secundare nu trebuie să reutilizeze tokenul ETC Craiova.
-- Lipsa sau defectarea unui token secundar nu trebuie să oprească procesul principal.
-- Repornirea automată a unui proces secundar nu dovedește autentificarea reușită; confirmarea se face din mesajele ONLINE ale fiecărui bot.
-- Architect nu aplică planuri fără aprobarea explicită a Fondatorului.
-- Nu se acordă automat permisiunea Discord Administrator.
+- Architect și Guardian sunt lansate prin procese Node.js separate.
+- Tokenul fiecărui proces secundar este transmis separat.
+- Defectarea unui proces secundar nu trebuie să oprească procesul principal.
+- Procesele secundare pot fi repornite automat, dar repornirea nu confirmă autentificarea.
+- Confirmarea funcționării se face prin mesajul ONLINE al fiecărui bot.
 
-## Fișiere relevante
-- `index.js` — procesul principal ETC Craiova, răspunsurile comunității, moderarea inițială și lansarea proceselor secundare.
-- `bots/etc-architect/src/index.js` — codul ETC Architect.
-- `bots/etc-architect/README.md` și `bots/etc-architect/INDEX.md` — documentația Architect.
-- `bots/etc-guardian/src/index.js` — codul ETC Guardian.
-- `bots/etc-guardian/README.md` și `bots/etc-guardian/INDEX.md` — documentația Guardian, dacă sunt prezente.
+## Fișiere importante
 
-## Ultima corecție a procesului principal
-- Commit: `5aa64f488ea70b3b643d01a75ac5a1b1e5fe0038`
-- Fișier: `index.js`
-- Remediere: eliminată expresia regulată invalidă din parsarea istoricului AI; prefixele răspunsurilor sunt recunoscute prin `startsWith()`.
-- Starea deploy-ului FadeHost trebuie confirmată separat. Un commit GitHub nu înseamnă automat că versiunea a fost preluată și pornită în FadeHost.
+- `index.js` — procesul principal și lansarea boților secundari.
+- `bots/etc-architect/src/index.js` — cod Architect.
+- `bots/etc-architect/INDEX.md` — documentația Architect.
+- `bots/etc-guardian/src/index.js` — cod Guardian.
+- `bots/etc-guardian/INDEX.md` — documentația Guardian.
+
+## Ultima corecție principală
+
+Commit cunoscut: `5aa64f488ea70b3b643d01a75ac5a1b1e5fe0038`.
+
+Remediere: eliminarea expresiei regulate invalide din parsarea istoricului AI și folosirea `startsWith()`.
+
+Deploy-ul trebuie verificat separat în FadeHost.
+
+## Diagnostic Guardian
+
+Launcherul transmite valoarea `GUARDIAN_DISCORD_TOKEN` procesului Guardian prin variabila `DISCORD_TOKEN`.
+
+Codul Guardian citește cu prioritate `DISCORD_TOKEN`, apoi `GUARDIAN_DISCORD_TOKEN`.
+
+Eroarea `DiscordjsError [TokenInvalid]` este încă investigată. Nu se consideră rezolvată până la autentificarea reușită și mesajul `ETC GUARDIAN ONLINE`.
+
+## Reguli de securitate
+
+- Nu se publică tokenuri în GitHub sau Discord.
+- Nu se afișează tokenuri în loguri.
+- Nu se acordă automat permisiunea Administrator.
+- Niciun bot nu modifică ierarhia sau configurația serverului fără autorizare.
+- Planurile Architect necesită aprobarea Fondatorului.
 
 ## Verificare după deploy
-1. Confirmă că FadeHost descarcă commitul `5aa64f4` sau unul ulterior din ramura de integrare.
-2. Confirmă că ETC Craiova pornește fără `SyntaxError`.
-3. Confirmă separat mesajele ONLINE pentru Architect și Guardian.
-4. Testează răspunsul comunității și moderarea într-un canal de test.
+
+1. Confirmarea commitului descărcat de FadeHost.
+2. Pornirea ETC Craiova fără erori.
+3. Confirmarea mesajului ONLINE pentru Architect.
+4. Confirmarea mesajului ONLINE pentru Guardian.
+5. Testarea separată a funcțiilor fiecărui bot.
