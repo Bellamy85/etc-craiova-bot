@@ -905,7 +905,7 @@ async function generatePlanWithAI(guild) {
         "Canalele de securitate: canal comun alerte-securitate, canal ETC Guardian, canal ETC Security. Nu crea duplicate daca exista deja.",
         "Sistemele existente de programari, tichete, suport si meniuri trebuie pastrate; nu le recrea daca exista.",
         "CERINTA: identifica doar elementele lipsa care sunt clar justificate pentru o comunitate profesionala de tattoo. Nu redesena arbitrar serverul."
-    ].join("\\n");
+    ].join("\n");
 
     const prompt = [
         "Genereaza un plan JSON pentru ETC Architect, pe baza blueprint-ului si inventarului REAL de mai jos.",
@@ -919,15 +919,15 @@ async function generatePlanWithAI(guild) {
         "Pastreaza canalele si categoriile existente; evita duplicate, canale speculative si structuri inutile.",
         "Nu adauga pozitii pentru roluri. Permisiuni minime necesare, least privilege.",
         "Limiteaza planul la maximum 40 elemente noi. Daca nu exista lipsuri clare, returneaza liste goale.",
-        "Blueprint ETC:\\n" + blueprint,
-        "INVENTAR REAL DISCORD:\\n" + JSON.stringify({
+        "Blueprint ETC:\n" + blueprint,
+        "INVENTAR REAL DISCORD:\n" + JSON.stringify({
             server: { id: guild.id, name: guild.name },
             roles: roleSnapshot,
             categories: categorySnapshot,
             channels: channelSnapshot,
             auditFindings: inspection.warnings
         })
-    ].join("\\n\\n");
+    ].join("\n\n");
 
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 45000);
