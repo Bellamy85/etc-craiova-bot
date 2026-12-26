@@ -23,7 +23,11 @@ const path = require("node:path");
 const TOKEN = String(process.env.GUARDIAN_DISCORD_TOKEN || "").trim().replace(/^["']|["']$/g, "");
 const CLIENT_ID = process.env.GUARDIAN_DISCORD_CLIENT_ID || "1584738011826880645";
 const GUILD_ID = process.env.GUARDIAN_DISCORD_GUILD_ID || "1583092125204218040";
-const NOTIFICATION_CHANNEL_ID = process.env.GUARDIAN_NOTIFICATION_CHANNEL_ID || "1586106458725027991";
+const NOTIFICATION_CHANNEL_ID = process.env.GUARDIAN_NOTIFICATION_CHANNEL_ID || "1586052663097696337";
+const OWNER_ID = process.env.GUARDIAN_DISCORD_OWNER_ID || "1433505168712012017";
+const JOIN_BURST_WINDOW_MS = 30000;
+const JOIN_BURST_THRESHOLD = Math.max(3, Number(process.env.GUARDIAN_JOIN_BURST_THRESHOLD || 5));
+const recentHumanJoins = [];
 const SCAN_INTERVAL_HOURS = Math.max(1, Number(process.env.GUARDIAN_SCAN_INTERVAL_HOURS || 3));
 const FLAGS = PermissionsBitField.Flags;
 const DATA_DIR = path.join(__dirname, "..", "data");
@@ -70,6 +74,8 @@ const command = new SlashCommandBuilder()
     .addSubcommand(s => s.setName("status").setDescription("Verifica starea si accesul Guardian"))
     .addSubcommand(s => s.setName("inspectie").setDescription("Inspecteaza securitatea serverului, fara modificari"))
     .addSubcommand(s => s.setName("audit").setDescription("Afiseaza cele mai recente intrari din audit log"))
+    .addSubcommand(s => s.setName("acces").setDescription("Verifica accesul Guardian la canale si jurnal"))
+    .addSubcommand(s => s.setName("boti").setDescription("Inventariaza botii instalati pe server, inclusiv offline"))
     .addSubcommand(s => s.setName("ajutor").setDescription("Afiseaza regulile si comenzile Guardian"));
 
 const client = new Client({
@@ -135,9 +141,8 @@ function assertFounder(interaction) {
     if (!interaction.inGuild() || interaction.guildId !== GUILD_ID) {
         throw new Error("Comanda este disponibila numai pe serverul ETC Craiova.");
     }
-    // Comenzile administrative raman exclusiv pentru proprietarul actual al serverului.
-    if (interaction.guild.ownerId !== interaction.user.id) {
-        throw new Error("Acces refuzat. Numai proprietarul serverului poate folosi comenzile Guardian.");
+    if (interaction.user.id !== OWNER_ID) {
+        throw new Error("Acces refuzat. Numai Fondatorul configurat poate folosi comenzile Guardian.");
     }
 }
 async function replyPrivate(interaction, content, files = []) {
@@ -299,10 +304,20 @@ function safeAuditTarget(entry) {
 }
 
 client.on(Events.GuildMemberAdd, async member => {
-    if (member.guild.id !== GUILD_ID || !member.user.bot) return;
-    await alertOnce("bot-add-" + member.id, "BOT NOU ADĂUGAT", 
-        "A fost adaugat un bot pe server.\nBot: " + member.user.tag + "\nID: " + member.id +
-        "\nGuardian nu l-a aprobat, blocat sau eliminat. Fondatorul trebuie sa verifice aplicatia, permisiunile si persoana care l-a invitat.");
+    if (member.guild.id !== GUILD_ID) return;
+    if (member.user.bot) {
+        await alertOnce("bot-add-" + member.id, "BOT NOU ADĂUGAT",
+            "A fost adaugat un bot pe server.\nBot: " + member.user.tag + "\nID: " + member.id +
+            "\nGuardian nu l-a aprobat, blocat sau eliminat. Fondatorul trebuie sa verifice aplicatia, permisiunile si persoana care l-a invitat.");
+        return;
+    }
+    const stamp = Date.now();
+    recentHumanJoins.push(stamp);
+    while (recentHumanJoins.length && stamp - recentHumanJoins[0] > JOIN_BURST_WINDOW_MS) recentHumanJoins.shift();
+    if (recentHumanJoins.length >= JOIN_BURST_THRESHOLD) {
+        await alertOnce("join-burst-" + Math.floor(stamp / JOIN_BURST_WINDOW_MS), "POSIBIL RAID — VAL DE INTRĂRI",
+            "Au intrat " + recentHumanJoins.length + " membri umani in aproximativ 30 secunde. Guardian a emis alerta, fara kick/ban automat. Fondatorul trebuie sa verifice conturile si auditul.", 0xE74C3C);
+    }
 });
 
 client.on(Events.GuildMemberRemove, async member => {
@@ -406,7 +421,9 @@ client.on(Events.GuildAuditLogEntryCreate, async (entry, guild) => {
         AuditLogEvent.WebhookDelete,
         AuditLogEvent.IntegrationCreate,
         AuditLogEvent.IntegrationUpdate,
-        AuditLogEvent.IntegrationDelete
+        AuditLogEvent.IntegrationDelete,
+        AuditLogEvent.InviteCreate,
+        AuditLogEvent.InviteDelete
     ];
     if (!sensitiveActions.includes(entry.action)) return;
     const actor = entry.executor ? entry.executor.tag + " (ID " + entry.executor.id + ")" : "necunoscut";
@@ -438,8 +455,10 @@ client.on(Events.InteractionCreate, async interaction => {
                 "ETC GUARDIAN — Securitate si monitorizare\n\n" +
                 "/guardian status — starea botului si permisiunile.\n" +
                 "/guardian inspectie — audit de securitate numai in citire.\n" +
-                "/guardian audit — ultimele intrari din audit log.\n\n" +
-                "Guardian monitorizeaza activitati sensibile si trimite alerte. Nu sterge, nu sanctioneaza, nu schimba roluri sau permisiuni si nu administreaza ceilalti boți. Numai Fondatorul poate folosi comenzile.");
+                "/guardian audit — ultimele intrari din audit log.\n" +
+                "/guardian acces — verifica accesul la canale si notificari.\n" +
+                "/guardian boti — inventariaza botii serverului, inclusiv offline.\n\n" +
+                "Guardian monitorizeaza activitati sensibile, detecteaza valuri de intrari si trimite alerte. Nu executa kick/ban automat si nu modifica roluri sau permisiuni. Numai Fondatorul poate folosi comenzile.");
         }
         if (sub === "status") {
             const me = await interaction.guild.members.fetchMe();
@@ -453,11 +472,49 @@ client.on(Events.InteractionCreate, async interaction => {
                 "ViewAuditLog: " + p.has(FLAGS.ViewAuditLog),
                 "ViewChannel: " + p.has(FLAGS.ViewChannel),
                 "SendMessages: " + p.has(FLAGS.SendMessages),
+                "Fondator autorizat: " + OWNER_ID,
                 "Canal notificari: " + (NOTIFICATION_CHANNEL_ID || "NECONFIGURAT"),
+                "GuildMembers intent: activ",
                 "Alerte inregistrate: " + state.alerts,
                 "Ultima inspectie: " + (state.lastInspectionAt ? dateText(state.lastInspectionAt) : "inca nu a rulat"),
                 "Mod operare: monitorizare + audit numai in citire."
             ];
+            return replyPrivate(interaction, lines.join("\n"));
+        }
+        if (sub === "acces") {
+            await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+            const [channels, me] = await Promise.all([interaction.guild.channels.fetch(), interaction.guild.members.fetchMe()]);
+            const rows = [...channels.values()].filter(channel => channel && channel.type !== ChannelType.GuildCategory);
+            const inaccessible = [], noHistory = [];
+            for (const channel of rows) {
+                const permissions = channel.permissionsFor(me);
+                if (!permissions?.has(FLAGS.ViewChannel)) inaccessible.push("#" + channel.name + " (" + channel.id + ")");
+                else if (channel.isTextBased() && !permissions.has(FLAGS.ReadMessageHistory)) noHistory.push("#" + channel.name + " (" + channel.id + ")");
+            }
+            const notice = await interaction.guild.channels.fetch(NOTIFICATION_CHANNEL_ID).catch(() => null);
+            const noticePerms = notice?.permissionsFor(me);
+            const report = [
+                "ETC GUARDIAN — VERIFICARE ACCES", "Canale analizate: " + rows.length,
+                "Canale inaccesibile: " + inaccessible.length, "Canale fara ReadMessageHistory: " + noHistory.length,
+                "Canal notificari: " + (notice ? notice.name : "LIPSA"),
+                "Poate trimite notificari: " + Boolean(noticePerms?.has(FLAGS.SendMessages)),
+                "Poate citi jurnalul de audit: " + me.permissions.has(FLAGS.ViewAuditLog), "",
+                "INACCESIBILE:", ...(inaccessible.length ? inaccessible : ["niciunul"]), "",
+                "FARA ISTORIC:", ...(noHistory.length ? noHistory : ["niciunul"]), "",
+                "Guardian nu cere acces global suplimentar automat. Permisiunile lipsa trebuie acordate tintit de Fondator."
+            ].join("\n");
+            return replyPrivate(interaction, report);
+        }
+        if (sub === "boti") {
+            await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+            const members = await interaction.guild.members.fetch();
+            const bots = [...members.values()].filter(member => member.user.bot).sort((a,b) => a.user.username.localeCompare(b.user.username));
+            const lines = ["ETC GUARDIAN — INVENTAR BOTI", "Total membri incarcati: " + members.size, "Boti identificati: " + bots.length, ""];
+            for (const bot of bots.slice(0, 150)) {
+                const roles = bot.roles.cache.filter(role => role.id !== GUILD_ID).map(role => role.name);
+                lines.push(bot.user.tag + " | ID " + bot.id + " | roluri: " + (roles.join(", ") || "fara roluri"));
+            }
+            if (bots.length > 150) lines.push("\nLista limitata la 150 intrari; totalul este complet.");
             return replyPrivate(interaction, lines.join("\n"));
         }
         if (sub === "inspectie") {

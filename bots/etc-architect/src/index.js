@@ -92,17 +92,23 @@ const command = new SlashCommandBuilder()
     .addSubcommand(s => s.setName("previzualizeaza").setDescription("Arata planul fara sa modifice serverul"))
     .addSubcommand(s => s.setName("aprobare").setDescription("Afiseaza butoanele APROBA si RESPINGE"))
     .addSubcommand(s => s.setName("aplica").setDescription("Executa numai planul aprobat de Fondator"))
-    .addSubcommand(s => s.setName("istoric").setDescription("Afiseaza istoricul actiunilor Architect"));
+    .addSubcommand(s => s.setName("istoric").setDescription("Afiseaza istoricul actiunilor Architect"))
+    .addSubcommand(s => s.setName("diagnostic").setDescription("Verifica starea tehnica si permisiunile botului"))
+    .addSubcommand(s => s.setName("securitate").setDescription("Executa auditul de securitate si riscurile serverului"))
+    .addSubcommand(s => s.setName("membri").setDescription("Inventariaza membrii si rolurile lor"))
+    .addSubcommand(s => s.setName("boti").setDescription("Inventariaza toti botii din server, inclusiv offline"))
+    .addSubcommand(s => s.setName("atribuie-rol").setDescription("Atribuie unui membru un rol obisnuit permis")
+        .addUserOption(o => o.setName("membru").setDescription("Membrul care primeste rolul").setRequired(true))
+        .addRoleOption(o => o.setName("rol").setDescription("Rol de membru sau client").setRequired(true)));
 
-const client = new Client({
-    intents: [
-        GatewayIntentBits.Guilds,
-        GatewayIntentBits.GuildMessages,
-        GatewayIntentBits.DirectMessages,
-        GatewayIntentBits.MessageContent
-    ],
-    partials: [Partials.Channel]
-});
+const architectIntents = [
+    GatewayIntentBits.Guilds,
+    GatewayIntentBits.GuildMessages,
+    GatewayIntentBits.DirectMessages,
+    GatewayIntentBits.MessageContent
+];
+if (process.env.ARCHITECT_ENABLE_GUILD_MEMBERS_INTENT === "true") architectIntents.push(GatewayIntentBits.GuildMembers);
+const client = new Client({ intents: architectIntents, partials: [Partials.Channel] });
 
 const state = {
     pendingPlan: null,
@@ -831,9 +837,14 @@ async function showHelp(interaction) {
         "/architect aprobare — afiseaza butoanele APROBA / RESPINGE.",
         "/architect aplica — executa numai planul aprobat de Fondator.",
         "/architect istoric — afiseaza istoricul actiunilor.",
+        "/architect diagnostic — verifica permisiunile si starea tehnica.",
+        "/architect securitate — audit de securitate al rolurilor si configuratiei.",
+        "/architect membri — inventariaza membrii si rolurile (necesita Server Members Intent).",
+        "/architect boti — inventariaza toti botii, inclusiv offline (necesita Server Members Intent).",
+        "/architect atribuie-rol — atribuie numai roluri obisnuite de membru/client, la cererea Fondatorului.",
         "",
-        "PROTECTII: numai Fondatorul poate administra botul; nu sterge roluri/canale/categorii; nu acorda Administrator; executia cere aprobare explicita.",
-        "NOTA: inspectia si auditul citesc serverul; planul de configurare trebuie stabilit si importat inainte de executie."
+        "PROTECTII: numai Fondatorul; fara Administrator; fara stergeri; rolurile privilegiate si cele ale botilor sunt protejate; modificarile structurale folosesc plan, previzualizare si aprobare.",
+        "NOTA: pentru inventarul complet activeaza ARCHITECT_ENABLE_GUILD_MEMBERS_INTENT=true si Server Members Intent in Developer Portal."
     ].join("\n");
     return sendText(interaction, help, "etc-architect-comenzi.txt");
 }
@@ -881,20 +892,14 @@ async function generatePlanWithAI(guild) {
     if (!GROQ_API_KEY) throw new Error("Lipseste GROQ_API_KEY. Generatorul AI nu poate fi folosit.");
     const inspection = await collectInspection(guild);
     const { roles, channels, me } = await fetchServerData(guild);
-    const roleSnapshot = roles.map(r => ({
-        name: r.name, id: r.id, position: r.position,
-        color: r.hexColor, hoist: r.hoist, editable: r.editable,
-        permissions: r.permissions.toArray(), managed: r.managed
+    // Payload compact pentru a evita HTTP 413 la inventare Discord mari.
+    const roleSnapshot = roles.slice(0, 60).map(r => ({
+        name: r.name, id: r.id, position: r.position, color: r.hexColor,
+        hoist: r.hoist, editable: r.editable, managed: r.managed
     }));
-    const categorySnapshot = channels
-        .filter(c => c.type === ChannelType.GuildCategory)
-        .map(c => ({ name: c.name, id: c.id }));
-    const channelSnapshot = channels
-        .filter(c => c.type !== ChannelType.GuildCategory)
-        .map(c => ({
-            name: c.name, id: c.id, type: channelTypeName(c),
-            category: c.parent?.name || null, topic: c.topic || ""
-        }));
+    const categorySnapshot = channels.filter(c => c.type === ChannelType.GuildCategory).slice(0, 30).map(c => ({ name: c.name, id: c.id }));
+    const channelSnapshot = channels.filter(c => c.type !== ChannelType.GuildCategory).slice(0, 50)
+        .map(c => ({ name: c.name, type: channelTypeName(c), category: c.parent?.name || null }));
 
     const blueprint = [
         "PROIECT: Evermore Tattoo Craiova (ETC Craiova), comunitate Discord oficiala pentru o afacere de tatuaje.",
@@ -952,7 +957,7 @@ async function generatePlanWithAI(guild) {
             body: JSON.stringify({
                 model: GROQ_MODEL,
                 temperature: 0.1,
-                max_tokens: 6000,
+                max_tokens: 2500,
                 response_format: { type: "json_object" },
                 messages: [
                     {
@@ -1252,6 +1257,95 @@ async function interactionHandler(interaction) {
             }
         }
 
+        if (sub === "diagnostic") {
+            await deferPrivate(interaction);
+            const me = await guild.members.fetchMe();
+            const inspection = await collectInspection(guild);
+            const report = [
+                "ETC ARCHITECT — DIAGNOSTIC TEHNIC",
+                "Bot: " + client.user.tag + " | ID " + client.user.id,
+                "Rol principal: " + me.roles.highest.name + " | pozitie " + me.roles.highest.position,
+                "ManageRoles: " + me.permissions.has(FLAGS.ManageRoles),
+                "ManageChannels: " + me.permissions.has(FLAGS.ManageChannels),
+                "ViewAuditLog: " + me.permissions.has(FLAGS.ViewAuditLog),
+                "GuildMembers intent: " + (process.env.ARCHITECT_ENABLE_GUILD_MEMBERS_INTENT === "true" ? "activat in configuratie" : "dezactivat"),
+                "Inventar: " + inspection.counts.roles + " roluri | " + inspection.counts.categories + " categorii | " + inspection.counts.channels + " canale",
+                "Constatari: " + inspection.warnings.length,
+                ...inspection.warnings.map((item, index) => (index + 1) + ". " + item)
+            ].join("\n");
+            state.lastReport = { at: inspection.at, text: report, counts: inspection.counts, warnings: inspection.warnings };
+            addHistory("diagnostic_tehnic", { warnings: inspection.warnings.length });
+            await saveState();
+            await notifyChannel("🧰 ETC Architect — diagnostic tehnic\nConstatari: " + inspection.warnings.length, report, "etc-architect-diagnostic.txt");
+            return sendText(interaction, report, "etc-architect-diagnostic.txt");
+        }
+
+        if (sub === "securitate") {
+            await deferPrivate(interaction);
+            const inspection = await collectInspection(guild);
+            const findings = generalAudit(inspection, guild);
+            const report = [
+                "ETC ARCHITECT — AUDIT DE SECURITATE",
+                "Server: " + guild.name,
+                "Data: " + formatDate(inspection.at),
+                "Constatari: " + findings.length,
+                "",
+                ...(findings.length ? findings.map((item, index) => (index + 1) + ". " + item) : ["Nu au fost detectate riscuri de baza in datele accesibile."]),
+                "",
+                "Guardian monitorizeaza evenimentele in timp real. Acest audit nu verifica IP-uri si nu poate detecta compromiterea unui calculator."
+            ].join("\n");
+            state.lastReport = { at: inspection.at, text: report, counts: inspection.counts, warnings: findings };
+            addHistory("audit_securitate", { findings: findings.length });
+            await saveState();
+            await notifyChannel("🛡️ ETC Architect — audit de securitate\nConstatari: " + findings.length, report, "etc-architect-securitate.txt");
+            return sendText(interaction, report, "etc-architect-securitate.txt");
+        }
+
+        if (sub === "membri" || sub === "boti") {
+            if (process.env.ARCHITECT_ENABLE_GUILD_MEMBERS_INTENT !== "true") throw new Error("Inventarul complet necesita Server Members Intent activat in Developer Portal si ARCHITECT_ENABLE_GUILD_MEMBERS_INTENT=true in FadeHost.");
+            await deferPrivate(interaction);
+            const members = await guild.members.fetch();
+            const bots = [...members.values()].filter(member => member.user.bot);
+            const humans = [...members.values()].filter(member => !member.user.bot);
+            const selected = sub === "boti" ? bots : humans;
+            const lines = [
+                "ETC ARCHITECT — " + (sub === "boti" ? "INVENTAR BOTI" : "INVENTAR MEMBRI"),
+                "Total membri incarcati: " + members.size,
+                "Boți: " + bots.length + " | Membri: " + humans.length,
+                ""
+            ];
+            for (const member of selected.sort((x, y) => x.user.username.localeCompare(y.user.username)).slice(0, 150)) {
+                const roles = member.roles.cache.filter(role => role.id !== guild.id).map(role => role.name);
+                lines.push((member.user.tag || member.user.username) + " | ID " + member.id + " | roluri: " + (roles.join(", ") || "fara roluri"));
+            }
+            if (selected.length > 150) lines.push("\nLista limitata la primele 150 intrari; totalul este complet.");
+            const report = lines.join("\n");
+            addHistory(sub === "boti" ? "inventar_boti" : "inventar_membri", { total: selected.length });
+            await saveState();
+            await notifyChannel("📋 ETC Architect — " + (sub === "boti" ? "inventar boți" : "inventar membri") + "\nTotal: " + selected.length, report, "etc-architect-" + sub + ".txt");
+            return sendText(interaction, report, "etc-architect-" + sub + ".txt");
+        }
+
+        if (sub === "atribuie-rol") {
+            const user = interaction.options.getUser("membru", true);
+            const role = interaction.options.getRole("rol", true);
+            const allowedName = /client|membru|artist|fidel|verificat/i.test(role.name);
+            const protectedIds = new Set(["1583136575179460638","1583355483958288488","1583790789052338218","1584754069921079338","1585281467884507300"]);
+            const dangerous = [FLAGS.Administrator, FLAGS.ManageGuild, FLAGS.ManageRoles, FLAGS.ManageChannels, FLAGS.ManageWebhooks, FLAGS.BanMembers, FLAGS.KickMembers, FLAGS.ModerateMembers];
+            const me = await guild.members.fetchMe();
+            if (user.bot) throw new Error("Aceasta comanda atribuie roluri doar membrilor umani.");
+            if (!allowedName || protectedIds.has(role.id) || role.managed || !role.editable || role.position >= me.roles.highest.position || dangerous.some(flag => role.permissions.has(flag))) {
+                throw new Error("Rolul selectat este privilegiat, gestionat de integrare sau nu este un rol obisnuit de membru/client permis.");
+            }
+            const member = await guild.members.fetch(user.id);
+            if (member.roles.cache.has(role.id)) return replyPrivate(interaction, user.tag + " are deja rolul " + role.name + ".");
+            await member.roles.add(role, "Atribuire explicita ETC Architect la cererea Fondatorului " + interaction.user.id);
+            addHistory("rol_atribuit_membru", { memberId: member.id, roleId: role.id, roleName: role.name });
+            await saveState();
+            await notifyChannel("👤 ETC Architect — rol atribuit\nMembru: " + user.tag + " (" + user.id + ")\nRol: " + role.name + " (" + role.id + ")");
+            return replyPrivate(interaction, "Rolul " + role.name + " a fost atribuit lui " + user.tag + ". Discord a confirmat atribuirea.");
+        }
+
         if (sub === "istoric") {
             const entries = state.history.slice(0, 25);
             const report = [
@@ -1332,6 +1426,9 @@ async function generateArchitectReply(message) {
 client.on(Events.MessageCreate, async message => {
     try {
         if (message.author.bot || message.webhookId || !message.content?.trim()) return;
+        // In server, Architect raspunde numai la mentionare directa; in DM este adresat explicit.
+        if (message.inGuild() && (!client.user || !message.mentions.has(client.user.id))) return;
+        if (message.inGuild() && message.channelId === NOTIFICATION_CHANNEL_ID) return;
 
         const cooldownKey = message.channel.id + ":" + message.author.id;
         const now = Date.now();
@@ -1359,7 +1456,7 @@ client.once(Events.ClientReady, async ready => {
         });
         const guild = await ready.guilds.fetch(GUILD_ID);
         console.log("ETC ARCHITECT ONLINE: " + ready.user.tag + " | " + guild.name);
-        console.log("Comenzi slash inregistrate: status, ajutor, inspectie, roluri, canale, permisiuni, audit, raport, genereaza, importa, plan, previzualizeaza, aprobare, aplica, istoric.");
+        console.log("Comenzi slash inregistrate: status, ajutor, inspectie, roluri, canale, permisiuni, audit, raport, genereaza, importa, plan, previzualizeaza, aprobare, aplica, istoric, diagnostic, securitate, membri, boti, atribuie-rol.");
         console.log("Executie numai dupa aprobarea explicita a Fondatorului.");
 
         await notifyChannel(

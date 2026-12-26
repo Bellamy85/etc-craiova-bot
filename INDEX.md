@@ -13,13 +13,16 @@ ETC Craiova este procesul principal și coordonatorul comunității Evermore Tat
 
 - **ETC Craiova:** comunicare cu membrii, asistență AI, meniuri, programări, tichete și moderare inițială.
 - **ETC Architect:** inspecție și administrare tehnică; planurile generate necesită aprobarea Fondatorului.
-- **ETC Guardian:** monitorizare și alerte de securitate; autentificarea sa este încă în curs de diagnosticare.
+- **ETC Guardian:** monitorizare, audit, alerte de raid și verificarea accesului; nu aplică sancțiuni automate.
+- **ETC Security:** aplicație/rol separat; sursa și integrarea sa nu sunt prezente în acest repository și nu sunt modificate aici.
 
 ## Variabile FadeHost
 
 - `DISCORD_TOKEN` — ETC Craiova.
 - `ARCHITECT_DISCORD_TOKEN` — ETC Architect.
 - `GUARDIAN_DISCORD_TOKEN` — ETC Guardian.
+- `GUARDIAN_DISCORD_OWNER_ID=1433505168712012017` — Fondatorul autorizat pentru comenzile Guardian.
+- `GUARDIAN_NOTIFICATION_CHANNEL_ID=1586052663097696337` — canalul central Notificări ETC.
 - Variabilele `*_DISCORD_CLIENT_ID`, `*_DISCORD_GUILD_ID` și `*_DISCORD_OWNER_ID` configurează identitatea fiecărui proces, dacă sunt utilizate de cod.
 
 Tokenurile rămân exclusiv în variabilele private FadeHost.
