@@ -880,9 +880,10 @@ async function handleButton(interaction) {
 async function generatePlanWithAI(guild) {
     if (!GROQ_API_KEY) throw new Error("Lipseste GROQ_API_KEY. Generatorul AI nu poate fi folosit.");
     const inspection = await collectInspection(guild);
-    const { roles, channels } = await fetchServerData(guild);
+    const { roles, channels, me } = await fetchServerData(guild);
     const roleSnapshot = roles.map(r => ({
         name: r.name, id: r.id, position: r.position,
+        color: r.hexColor, hoist: r.hoist, editable: r.editable,
         permissions: r.permissions.toArray(), managed: r.managed
     }));
     const categorySnapshot = channels
@@ -904,21 +905,29 @@ async function generatePlanWithAI(guild) {
         "ETC Security este responsabil de acordarea rolului Membru Verificat dupa verificare. Canalul de verificare existent trebuie pastrat.",
         "Canalele de securitate: canal comun alerte-securitate, canal ETC Guardian, canal ETC Security. Nu crea duplicate daca exista deja.",
         "Sistemele existente de programari, tichete, suport si meniuri trebuie pastrate; nu le recrea daca exista.",
-        "CERINTA: identifica doar elementele lipsa care sunt clar justificate pentru o comunitate profesionala de tattoo. Nu redesena arbitrar serverul."
+        "CERINTA: reorganizeaza vizual rolurile EXISTENTE, fara sa creezi roluri, categorii sau canale.",
+        "Scop: grupuri distincte in lista de membri Discord pentru gradele existente, staff, membri/playeri, clienti si rolurile botilor deja atribuite.",
+        "Pastreaza identitatea premium: negru/auriu/alb; Fondator albastru; verificat verde. Nu schimba culorile rolurilor protejate.",
+        "Nu schimba numele, permisiunile, mentionabilitatea sau pozitia niciunui rol. Singurele campuri permise sunt hoist:true si color pentru rolurile eligibile.",
+        "Nu atinge rolurile cu ID-urile 1583136575179460638, 1583355483958288488, 1583790789052338218, 1584754069921079338 sau 1585281467884507300.",
+        "Nu atinge roluri managed, roluri ne-editabile, roluri aflate la acelasi nivel sau deasupra rolului Architect si roluri cu nume duplicate.",
+        "Nu modifica permisiuni, overwrite-uri, categorii, canale, sisteme de programari, tichete, verificare sau acces privat.",
+        "Nu acorda si nu retrage roluri membrilor. Nu bana, nu da kick si nu sterge nimic."
     ].join("\n");
 
     const prompt = [
         "Genereaza un plan JSON pentru ETC Architect, pe baza blueprint-ului si inventarului REAL de mai jos.",
         "Raspunde exclusiv cu un obiect JSON valid, fara markdown si fara explicatii.",
-        "Schema obligatorie: {version:1, updateExisting:false, roles:[], categories:[], channels:[]}.",
-        "Include numai roluri/categorii/canale care lipsesc in inventar. Comparatia se face dupa nume si tip.",
-        "Nu include elemente deja existente. Nu sterge nimic. Nu modifica nimic existent: updateExisting trebuie sa fie false.",
-        "Nu acorda Administrator nimanui. Nu folosi permisiunea Administrator. Nu inventa ID-uri.",
-        "Pentru overwrite-uri, foloseste target de forma {type:'role',name:'NUME EXACT EXISTENT'}; nu inventa nume de rol.",
-        "Canalele trebuie sa aiba category doar daca acea categorie exista deja sau este inclusa in categories.",
-        "Pastreaza canalele si categoriile existente; evita duplicate, canale speculative si structuri inutile.",
-        "Nu adauga pozitii pentru roluri. Permisiuni minime necesare, least privilege.",
-        "Limiteaza planul la maximum 40 elemente noi. Daca nu exista lipsuri clare, returneaza liste goale.",
+        "Schema obligatorie: {version:1, updateExisting:true, roles:[], categories:[], channels:[]}.",
+        "Returneaza EXCLUSIV roluri deja existente, cu numele exact din inventar. Fiecare rol trebuie sa aiba hoist:true.",
+        "categories si channels trebuie sa fie liste goale. Nu crea si nu actualiza categorii sau canale.",
+        "Nu include ID-uri inventate. Nu modifica numele, permisiunile, mentionable sau pozitia rolurilor.",
+        "Campurile permise pentru fiecare rol sunt name, hoist:true si optional color HEX.",
+        "Alege numai roluri cu nume unice, editable:true, managed:false si pozitie sub rolul Architect.",
+        "Exclude toate rolurile protejate enumerate in blueprint. Exclude @everyone si orice rol de integrare.",
+        "Pastreaza culorile premium existente unde sunt deja potrivite; Fondator ramane albastru, Membru Verificat verde, iar rolurile operationale pot folosi auriu/alb/negru.",
+        "Nu include roluri care nu au membri sau a caror categorie nu poate fi dedusa clar din nume.",
+        "Daca nu exista roluri eligibile, returneaza liste goale. Nu inventa si nu duplica roluri.",
         "Blueprint ETC:\n" + blueprint,
         "INVENTAR REAL DISCORD:\n" + JSON.stringify({
             server: { id: guild.id, name: guild.name },
@@ -969,22 +978,34 @@ async function generatePlanWithAI(guild) {
     catch { throw new Error("AI-ul nu a returnat JSON valid. Nu s-a creat niciun plan."); }
 
     const data = validatePlan(parsed);
-    if (data.updateExisting) throw new Error("Protectie: generatorul a propus modificarea elementelor existente. Planul a fost respins.");
-    const currentRoleNames = new Set(roles.map(r => r.name));
-    const currentCategoryNames = new Set(categorySnapshot.map(c => c.name));
-    const currentChannels = new Set(channelSnapshot.map(c => c.name + ":" + c.type));
+    if (!data.updateExisting) throw new Error("Protectie: planul trebuie sa actualizeze numai rolurile existente.");
+    if (data.categories.length || data.channels.length) {
+        throw new Error("Protectie: reorganizarea premium nu poate modifica categorii sau canale.");
+    }
+    const protectedRoleIds = new Set([
+        "1583136575179460638", "1583355483958288488", "1583790789052338218",
+        "1584754069921079338", "1585281467884507300"
+    ]);
+    const seenRoleIds = new Set();
     for (const item of data.roles) {
-        if (currentRoleNames.has(item.name)) throw new Error("Protectie anti-duplicat: rolul exista deja: " + item.name);
-    }
-    for (const item of data.categories) {
-        if (currentCategoryNames.has(item.name)) throw new Error("Protectie anti-duplicat: categoria exista deja: " + item.name);
-    }
-    for (const item of data.channels) {
-        if (currentChannels.has(item.name + ":" + item.type)) throw new Error("Protectie anti-duplicat: canalul exista deja: " + item.name);
-        if (item.category && !currentCategoryNames.has(item.category) &&
-            !data.categories.some(c => c.name === item.category)) {
-            throw new Error("Planul AI indica o categorie inexistenta: " + item.category);
+        const matches = roles.filter(role => role.name === item.name);
+        if (matches.length !== 1) {
+            throw new Error("Protectie anti-duplicat: rolul trebuie sa existe o singura data: " + item.name);
         }
+        const existing = matches[0];
+        if (seenRoleIds.has(existing.id)) throw new Error("Protectie: acelasi rol apare de mai multe ori in plan.");
+        seenRoleIds.add(existing.id);
+        if (protectedRoleIds.has(existing.id) || existing.managed || !existing.editable ||
+            existing.position >= me.roles.highest.position) {
+            throw new Error("Protectie: rolul " + item.name + " este protejat sau nu poate fi administrat de Architect.");
+        }
+        if (item.permissions !== undefined || item.mentionable !== undefined || item.position !== undefined) {
+            throw new Error("Protectie: planul poate modifica numai afisarea separata si culoarea rolului " + item.name + ".");
+        }
+        if (item.hoist !== true) throw new Error("Protectie: fiecare rol selectat trebuie sa aiba hoist:true.");
+    }
+    if (!data.roles.length) {
+        throw new Error("Nu exista roluri eligibile pentru reorganizare. Nicio modificare nu a fost propusa.");
     }
     return data;
 }
