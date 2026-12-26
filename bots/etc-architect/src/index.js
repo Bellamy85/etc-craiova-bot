@@ -17,7 +17,8 @@ const {
     ActionRowBuilder,
     ButtonBuilder,
     ButtonStyle,
-    MessageFlags
+    MessageFlags,
+    Partials
 } = require("discord.js");
 
 // In gazduirea comuna, botul principal transmite tokenul Architect
@@ -92,7 +93,15 @@ const command = new SlashCommandBuilder()
     .addSubcommand(s => s.setName("aplica").setDescription("Executa numai planul aprobat de Fondator"))
     .addSubcommand(s => s.setName("istoric").setDescription("Afiseaza istoricul actiunilor Architect"));
 
-const client = new Client({ intents: [GatewayIntentBits.Guilds] });
+const client = new Client({
+    intents: [
+        GatewayIntentBits.Guilds,
+        GatewayIntentBits.GuildMessages,
+        GatewayIntentBits.DirectMessages,
+        GatewayIntentBits.MessageContent
+    ],
+    partials: [Partials.Channel]
+});
 
 const state = {
     pendingPlan: null,
@@ -1098,6 +1107,81 @@ async function interactionHandler(interaction) {
 }
 
 client.on(Events.InteractionCreate, interactionHandler);
+
+// Asistent conversațional: răspunde la mesajele utilizatorilor în canalele accesibile și în DM.
+const conversationCooldown = new Map();
+const GROQ_API_KEY = process.env.GROQ_API_KEY || "";
+const GROQ_MODEL = process.env.GROQ_MODEL || "openai/gpt-oss-120b";
+
+async function generateArchitectReply(message) {
+    if (!GROQ_API_KEY) {
+        return "Am primit mesajul. Asistentul AI nu este configurat: lipsește GROQ_API_KEY din mediul aplicației.";
+    }
+
+    const history = [];
+    if (message.inGuild() && message.channel.messages?.fetch) {
+        const recent = await message.channel.messages.fetch({ limit: 8 }).catch(() => null);
+        if (recent) {
+            for (const item of [...recent.values()].reverse()) {
+                if (item.id === message.id || !item.content || item.author.bot) continue;
+                history.push({ role: "user", content: item.content.slice(0, 1200) });
+            }
+        }
+    }
+
+    const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+        method: "POST",
+        headers: {
+            "Authorization": "Bearer " + GROQ_API_KEY,
+            "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+            model: GROQ_MODEL,
+            temperature: 0.4,
+            max_tokens: 700,
+            messages: [
+                {
+                    role: "system",
+                    content: "Ești ETC Architect, asistentul tehnic al comunității Evermore Tattoo Craiova. Răspunde în limba română, clar, util și politicos. Ajută cu întrebări, explicații și administrarea serverului. Nu pretinde că ai executat acțiuni pe Discord fără confirmare tehnică. Nu dezvălui tokenuri, chei, date private sau conversații din alte canale. Nu executa modificări administrative doar pe baza unui mesaj; cere aprobarea explicită a Fondatorului. Pentru funcțiile administrative folosește comenzile /architect. Nu inventa capabilități."
+                },
+                ...history.slice(-6),
+                { role: "user", content: message.content.slice(0, 2000) }
+            ]
+        })
+    });
+
+    if (!response.ok) {
+        const detail = await response.text().catch(() => "");
+        console.error("[AI] Groq a răspuns cu eroare:", response.status, detail.slice(0, 500));
+        return "Am întâmpinat o problemă la serviciul AI. Te rog să încerci din nou.";
+    }
+
+    const data = await response.json();
+    return data.choices?.[0]?.message?.content?.trim()
+        || "Nu am reușit să formulez un răspuns. Încearcă din nou.";
+}
+
+client.on(Events.MessageCreate, async message => {
+    try {
+        if (message.author.bot || message.webhookId || !message.content?.trim()) return;
+
+        const cooldownKey = message.channel.id + ":" + message.author.id;
+        const now = Date.now();
+        if (now - (conversationCooldown.get(cooldownKey) || 0) < 3000) return;
+        conversationCooldown.set(cooldownKey, now);
+
+        console.log("[MESAJ] Mesaj primit de la " + message.author.tag + " în " +
+            (message.inGuild() ? ("canalul " + message.channel.id) : "mesaj privat") + ".");
+
+        const reply = await generateArchitectReply(message);
+        const safeReply = reply.length > 1900 ? reply.slice(0, 1890) + "…" : reply;
+        await message.reply({ content: safeReply, allowedMentions: { repliedUser: false } });
+        console.log("[MESAJ] Răspuns trimis cu succes.");
+    } catch (error) {
+        console.error("[MESAJ] Nu am putut procesa mesajul:", error);
+    }
+});
+
 
 client.once(Events.ClientReady, async ready => {
     try {
