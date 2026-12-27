@@ -2287,9 +2287,11 @@ async function obtineMesajePentruCuratare(canal, limita) {
     return rezultate.slice(0, limita);
 }
 
-async function stergeMesajeDinDiscutie(canal, limita) {
-    const mesaje = (await obtineMesajePentruCuratare(canal, limita))
-        .filter(mesaj => !mesaj.pinned);
+const CURATARI_CHAT_IN_ASTEPTARE = new Map();
+
+async function stergeMesajeDinDiscutie(canal, mesajePrevizualizate) {
+    const mesaje = mesajePrevizualizate
+        .filter(mesaj => !mesaj.pinned && mesaj.channelId === canal.id);
     const pragBulk = Date.now() - (14 * 24 * 60 * 60 * 1000);
     const recente = mesaje.filter(mesaj => mesaj.createdTimestamp > pragBulk);
     const vechi = mesaje.filter(mesaj => mesaj.createdTimestamp <= pragBulk);
@@ -2368,13 +2370,24 @@ client.on(Events.InteractionCreate, async interaction => {
                     return interaction.editReply('Nu am găsit mesaje nefixate care să poată fi curățate în #' + canal.name + '. Nu am modificat canalul.');
                 }
 
+                for (const [cheie, valoare] of CURATARI_CHAT_IN_ASTEPTARE) {
+                    if (valoare.expiraLa < Date.now()) CURATARI_CHAT_IN_ASTEPTARE.delete(cheie);
+                }
+                const tokenCuratare = interaction.id;
+                CURATARI_CHAT_IN_ASTEPTARE.set(tokenCuratare, {
+                    canalId: canal.id,
+                    utilizatorId: interaction.user.id,
+                    mesaje: stergibile,
+                    expiraLa: Date.now() + (5 * 60 * 1000)
+                });
+
                 const rand = new ActionRowBuilder().addComponents(
                     new ButtonBuilder()
-                        .setCustomId('etc_curata_confirm:' + canal.id + ':' + limita)
+                        .setCustomId('etc_curata_confirm:' + tokenCuratare)
                         .setLabel('Confirmă ștergerea')
                         .setStyle(ButtonStyle.Danger),
                     new ButtonBuilder()
-                        .setCustomId('etc_curata_anuleaza')
+                        .setCustomId('etc_curata_anuleaza:' + tokenCuratare)
                         .setLabel('Anulează')
                         .setStyle(ButtonStyle.Secondary)
                 );
@@ -2382,6 +2395,7 @@ client.on(Events.InteractionCreate, async interaction => {
                     content: '🧹 **Previzualizare curățare**\\nCanal: #' + canal.name +
                         '\\nMesaje nefixate găsite: **' + stergibile.length + '** (maximum ' + limita + ').' +
                         '\\nMesajele fixate (pinned) vor fi păstrate.' +
+                        '\\nVor fi șterse numai mesajele din această previzualizare.' +
                         '\\n\\nConfirmă numai dacă dorești ștergerea mesajelor din acest canal.',
                     components: [rand]
                 });
@@ -2404,7 +2418,9 @@ client.on(Events.InteractionCreate, async interaction => {
         // ----------------------------------------------
 
         if (interaction.isButton()) {
-            if (interaction.customId === 'etc_curata_anuleaza') {
+            if (interaction.customId.startsWith('etc_curata_anuleaza:')) {
+                const [, token] = interaction.customId.split(':');
+                CURATARI_CHAT_IN_ASTEPTARE.delete(token);
                 return interaction.update({
                     content: 'Curățarea a fost anulată. Nu a fost șters niciun mesaj.',
                     components: []
@@ -2417,14 +2433,16 @@ client.on(Events.InteractionCreate, async interaction => {
                     return raspunsPrivat(interaction, '⛔ Confirmarea este permisă numai Fondatorului pe serverul ETC Craiova.');
                 }
 
-                const [, canalId, limitaText] = interaction.customId.split(':');
-                const limita = Number(limitaText);
-                if (!/^\\d{17,20}$/u.test(canalId || '') || !Number.isInteger(limita) || limita < 1 || limita > 500) {
-                    return raspunsPrivat(interaction, 'Confirmarea nu este validă. Rulează din nou /curata-chat.');
+                const [, token] = interaction.customId.split(':');
+                const solicitare = CURATARI_CHAT_IN_ASTEPTARE.get(token);
+                if (!solicitare || solicitare.expiraLa < Date.now() || solicitare.utilizatorId !== interaction.user.id) {
+                    CURATARI_CHAT_IN_ASTEPTARE.delete(token);
+                    return raspunsPrivat(interaction, 'Previzualizarea a expirat sau nu îți aparține. Rulează din nou /curata-chat.');
                 }
 
-                const canal = await interaction.guild.channels.fetch(canalId).catch(() => null);
-                if (!canal || !esteCanalDiscutiiCuratabil(canal)) {
+                const canal = await interaction.guild.channels.fetch(solicitare.canalId).catch(() => null);
+                if (!esteCanalDiscutiiCuratabil(canal) || canal.id !== solicitare.canalId) {
+                    CURATARI_CHAT_IN_ASTEPTARE.delete(token);
                     return raspunsPrivat(interaction, 'Canalul nu mai este eligibil pentru curățare. Nu am șters nimic.');
                 }
 
@@ -2439,8 +2457,9 @@ client.on(Events.InteractionCreate, async interaction => {
                 }
 
                 await interaction.deferUpdate();
+                CURATARI_CHAT_IN_ASTEPTARE.delete(token);
                 try {
-                    const rezultat = await stergeMesajeDinDiscutie(canal, limita);
+                    const rezultat = await stergeMesajeDinDiscutie(canal, solicitare.mesaje);
                     await interaction.editReply({
                         content: '✅ Curățare încheiată în #' + canal.name + '. Mesaje șterse: **' + rezultat.sterse + '**. Mesajele fixate au fost păstrate.',
                         components: []
