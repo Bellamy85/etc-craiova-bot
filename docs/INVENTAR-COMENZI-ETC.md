@@ -16,7 +16,8 @@ Acest inventar separă comenzile confirmate în cod de comenzile care nu au putu
 **Protecții pentru /curata-chat:**
 - Nu acceptă alte canale decât discuții-2 și discuții-3.
 - Verifică permisiunile botului înainte de operațiune.
-- Afișează numărul de mesaje înainte de ștergere și cere confirmare.
+- Afișează numărul de mesaje înainte de ștergere și cere confirmare; previzualizarea expiră după 5 minute.
+- Confirmarea este legată de mesajele exacte din previzualizare, astfel încât mesajele scrise ulterior nu intră automat în ștergere.
 - Păstrează mesajele fixate.
 - Folosește ștergere în lot pentru mesajele recente și ștergere individuală pentru mesajele mai vechi de 14 zile.
 - Înregistrează rezultatul în canalul privat de Notificări.
