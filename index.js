@@ -429,6 +429,25 @@ async function trimiteInCanal(id, mesaj) {
     return canal.send(mesaj);
 }
 
+async function proceseazaMesajInternBot(sursaAsteptata, mesaj) {
+    if (!mesaj || mesaj.type !== 'etc:notification') return;
+    if (mesaj.source !== sursaAsteptata || !['architect', 'guardian'].includes(sursaAsteptata)) return;
+
+    const titlu = String(mesaj.title || 'Raport bot ETC').slice(0, 200);
+    const descriere = String(mesaj.description || 'Botul a transmis o notificare fara descriere.').slice(0, 3500);
+    const culoare = Number.isInteger(mesaj.color) ? mesaj.color : 0xD4AF37;
+    const embed = new EmbedBuilder()
+        .setColor(culoare)
+        .setTitle('📡 ' + titlu)
+        .setDescription(descriere)
+        .setTimestamp()
+        .setFooter({ text: 'ETC Craiova • Raport intern de la ' + sursaAsteptata.toUpperCase() });
+
+    const trimis = await trimiteInCanalPrivat('notificari', { embeds: [embed] });
+    if (!trimis) throw new Error('Canalul privat Notificări nu este disponibil.');
+    console.log('[CENTRAL HUB] Raport primit de la ' + sursaAsteptata + ' și transmis în Notificări.');
+}
+
 async function trimiteInCanalPrivat(tip, mesaj) {
     const canal = await obtineCanalPrivat(tip);
 
@@ -2710,10 +2729,15 @@ function pornesteETCArchitect() {
     architectProcess = fork(architectPath, [], {
         cwd: __dirname,
         env: architectEnv,
-        stdio: 'inherit'
+        stdio: ['inherit', 'inherit', 'inherit', 'ipc']
     });
 
     const currentProcess = architectProcess;
+    currentProcess.on('message', mesaj => {
+        proceseazaMesajInternBot('architect', mesaj).catch(error =>
+            console.error('[CENTRAL HUB] Raport Architect nereușit:', error.message)
+        );
+    });
     currentProcess.on('error', error => {
         console.error('[ETC ARCHITECT] Eroare la pornirea procesului:', error);
     });
@@ -2778,10 +2802,15 @@ function pornesteETCGuardian() {
     guardianProcess = fork(guardianPath, [], {
         cwd: __dirname,
         env: guardianEnv,
-        stdio: 'inherit'
+        stdio: ['inherit', 'inherit', 'inherit', 'ipc']
     });
 
     const currentProcess = guardianProcess;
+    currentProcess.on('message', mesaj => {
+        proceseazaMesajInternBot('guardian', mesaj).catch(error =>
+            console.error('[CENTRAL HUB] Raport Guardian nereușit:', error.message)
+        );
+    });
     currentProcess.on('error', error => {
         console.error('[ETC GUARDIAN] Eroare la pornirea procesului:', error);
     });
