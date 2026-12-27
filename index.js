@@ -182,6 +182,22 @@ const comenzi = [
     new SlashCommandBuilder()
         .setName('servicii')
         .setDescription('Afișează catalogul de servicii ETC Craiova.')
+        .toJSON(),
+
+    new SlashCommandBuilder()
+        .setName('curata-chat')
+        .setDescription('Curăță mesajele dintr-un canal de discuții, numai cu confirmarea Fondatorului.')
+        .addChannelOption(option => option
+            .setName('canal')
+            .setDescription('Alege #discutii-2 sau #discutii-3.')
+            .addChannelTypes(ChannelType.GuildText)
+            .setRequired(true))
+        .addIntegerOption(option => option
+            .setName('numar')
+            .setDescription('Numărul maxim de mesaje verificate (implicit 100, maximum 500).')
+            .setMinValue(1)
+            .setMaxValue(500)
+            .setRequired(false))
         .toJSON()
 ];
 
@@ -2241,6 +2257,64 @@ async function verificaCanaleProiect() {
 }
 
 // ======================================================
+// CURĂȚARE CONTROLATĂ A CANALELOR DE DISCUȚII
+// ======================================================
+
+async function obtineMesajePentruCuratare(canal, limita) {
+    const rezultate = [];
+    let inainteDe = null;
+
+    while (rezultate.length < limita) {
+        const cerere = {
+            limit: Math.min(100, limita - rezultate.length)
+        };
+        if (inainteDe) cerere.before = inainteDe;
+
+        const lot = await canal.messages.fetch(cerere);
+        if (!lot.size) break;
+
+        rezultate.push(...lot.values());
+        inainteDe = lot.last()?.id || null;
+        if (lot.size < cerere.limit) break;
+    }
+
+    return rezultate.slice(0, limita);
+}
+
+async function stergeMesajeDinDiscutie(canal, limita) {
+    const mesaje = (await obtineMesajePentruCuratare(canal, limita))
+        .filter(mesaj => !mesaj.pinned);
+    const pragBulk = Date.now() - (14 * 24 * 60 * 60 * 1000);
+    const recente = mesaje.filter(mesaj => mesaj.createdTimestamp > pragBulk);
+    const vechi = mesaje.filter(mesaj => mesaj.createdTimestamp <= pragBulk);
+    let sterse = 0;
+
+    for (let index = 0; index < recente.length; index += 100) {
+        const lot = recente.slice(index, index + 100);
+        const rezultat = await canal.bulkDelete(lot, true);
+        sterse += rezultat.size;
+    }
+
+    for (const mesaj of vechi) {
+        await mesaj.delete();
+        sterse += 1;
+    }
+
+    return { sterse, fixate: 0, verificate: mesaje.length };
+}
+
+async function inregistreazaCuratareChat(interaction, canal, rezultat) {
+    await notificaFondator(
+        '🧹 CANAL DE DISCUȚII CURĂȚAT',
+        'Canal: #' + canal.name + ' (' + canal.id + ')' +
+        '\\nFondator: ' + interaction.user.tag + ' (' + interaction.user.id + ')' +
+        '\\nMesaje șterse: ' + rezultat.sterse +
+        '\\nMesaje verificate: ' + rezultat.verificate +
+        '\\nMesajele fixate au fost păstrate.'
+    );
+}
+
+// ======================================================
 // GESTIONARE INTERACȚIUNI
 // ======================================================
 
@@ -2251,6 +2325,57 @@ client.on(Events.InteractionCreate, async interaction => {
         // ----------------------------------------------
 
         if (interaction.isChatInputCommand()) {
+            if (interaction.commandName === 'curata-chat') {
+                if (!interaction.guild || interaction.guild.id !== GUILD_ID) {
+                    return raspunsPrivat(interaction, 'Această comandă este disponibilă numai pe serverul ETC Craiova.');
+                }
+                if (interaction.user.id !== interaction.guild.ownerId) {
+                    return raspunsPrivat(interaction, '⛔ Acces refuzat. Numai Fondatorul poate curăța canalele de discuții.');
+                }
+
+                const canal = interaction.options.getChannel('canal', true);
+                const limita = interaction.options.getInteger('numar') || 100;
+                if (!canal || canal.type !== ChannelType.GuildText || !/^discutii-(2|3)$/u.test(canal.name)) {
+                    return raspunsPrivat(interaction, 'Pentru protecția serverului, comanda acceptă numai canalele #discutii-2 și #discutii-3. Niciun alt canal nu poate fi curățat.');
+                }
+
+                const membruBot = await interaction.guild.members.fetchMe();
+                const permisiuni = canal.permissionsFor(membruBot);
+                const lipsuri = [
+                    ['Vizualizare canal', PermissionFlagsBits.ViewChannel],
+                    ['Citire istoric', PermissionFlagsBits.ReadMessageHistory],
+                    ['Gestionare mesaje', PermissionFlagsBits.ManageMessages]
+                ].filter(([, flag]) => !permisiuni?.has(flag)).map(([nume]) => nume);
+                if (lipsuri.length) {
+                    return raspunsPrivat(interaction, 'Nu pot continua. ETC Craiova nu are permisiunile necesare în canal: ' + lipsuri.join(', ') + '. Nu am șters nimic.');
+                }
+
+                await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+                const mesaje = await obtineMesajePentruCuratare(canal, limita);
+                const stergibile = mesaje.filter(mesaj => !mesaj.pinned);
+                if (!stergibile.length) {
+                    return interaction.editReply('Nu am găsit mesaje nefixate care să poată fi curățate în #' + canal.name + '. Nu am modificat canalul.');
+                }
+
+                const rand = new ActionRowBuilder().addComponents(
+                    new ButtonBuilder()
+                        .setCustomId('etc_curata_confirm:' + canal.id + ':' + limita)
+                        .setLabel('Confirmă ștergerea')
+                        .setStyle(ButtonStyle.Danger),
+                    new ButtonBuilder()
+                        .setCustomId('etc_curata_anuleaza')
+                        .setLabel('Anulează')
+                        .setStyle(ButtonStyle.Secondary)
+                );
+                return interaction.editReply({
+                    content: '🧹 **Previzualizare curățare**\\nCanal: #' + canal.name +
+                        '\\nMesaje nefixate găsite: **' + stergibile.length + '** (maximum ' + limita + ').' +
+                        '\\nMesajele fixate (pinned) vor fi păstrate.' +
+                        '\\n\\nConfirmă numai dacă dorești ștergerea mesajelor din acest canal.',
+                    components: [rand]
+                });
+            }
+
             if (interaction.commandName === 'meniu') {
                 return await publicaMeniuri(interaction);
             }
@@ -2268,6 +2393,63 @@ client.on(Events.InteractionCreate, async interaction => {
         // ----------------------------------------------
 
         if (interaction.isButton()) {
+            if (interaction.customId === 'etc_curata_anuleaza') {
+                return interaction.update({
+                    content: 'Curățarea a fost anulată. Nu a fost șters niciun mesaj.',
+                    components: []
+                });
+            }
+
+            if (interaction.customId.startsWith('etc_curata_confirm:')) {
+                if (!interaction.guild || interaction.guild.id !== GUILD_ID ||
+                    interaction.user.id !== interaction.guild.ownerId) {
+                    return raspunsPrivat(interaction, '⛔ Confirmarea este permisă numai Fondatorului pe serverul ETC Craiova.');
+                }
+
+                const [, canalId, limitaText] = interaction.customId.split(':');
+                const limita = Number(limitaText);
+                if (!/^\\d{17,20}$/u.test(canalId || '') || !Number.isInteger(limita) || limita < 1 || limita > 500) {
+                    return raspunsPrivat(interaction, 'Confirmarea nu este validă. Rulează din nou /curata-chat.');
+                }
+
+                const canal = await interaction.guild.channels.fetch(canalId).catch(() => null);
+                if (!canal || canal.type !== ChannelType.GuildText || !/^discutii-(2|3)$/u.test(canal.name)) {
+                    return raspunsPrivat(interaction, 'Canalul nu mai este eligibil pentru curățare. Nu am șters nimic.');
+                }
+
+                const membruBot = await interaction.guild.members.fetchMe();
+                const permisiuni = canal.permissionsFor(membruBot);
+                if (!permisiuni?.has([
+                    PermissionFlagsBits.ViewChannel,
+                    PermissionFlagsBits.ReadMessageHistory,
+                    PermissionFlagsBits.ManageMessages
+                ])) {
+                    return raspunsPrivat(interaction, 'Permisiunile necesare lipsesc. Nu am șters nimic.');
+                }
+
+                await interaction.deferUpdate();
+                try {
+                    const rezultat = await stergeMesajeDinDiscutie(canal, limita);
+                    await interaction.editReply({
+                        content: '✅ Curățare încheiată în #' + canal.name + '. Mesaje șterse: **' + rezultat.sterse + '**. Mesajele fixate au fost păstrate.',
+                        components: []
+                    });
+                    await inregistreazaCuratareChat(interaction, canal, rezultat);
+                } catch (eroare) {
+                    console.error('[CURĂȚARE CHAT] Operațiunea s-a oprit:', eroare);
+                    await interaction.editReply({
+                        content: '⚠️ Curățarea s-a oprit din cauza unei erori. Unele mesaje pot să fi fost șterse înainte de eroare. Verifică jurnalul și canalul înainte să reîncerci.',
+                        components: []
+                    }).catch(() => {});
+                    await notificaFondator(
+                        '⚠️ EROARE LA CURĂȚAREA CHATULUI',
+                        'Canal: #' + canal.name + '\\nFondator: ' + interaction.user.tag +
+                        '\\nMesaje verificate: până la ' + limita + '\\nEroare: ' + (eroare.message || 'necunoscută')
+                    ).catch(() => {});
+                }
+                return;
+            }
+
             if (interaction.customId === 'etc_programari') {
                 return await deschideFormularProgramare(interaction);
             }
@@ -2494,7 +2676,6 @@ function pornesteETCArchitect() {
         DISCORD_OWNER_ID: process.env.ARCHITECT_DISCORD_OWNER_ID || '1433505168712012017'
     };
 
-    console.log('[GAZDUIRE COMUNĂ] Pornesc ETC Architect ca proces separat.');
     console.log('[GAZDUIRE COMUNĂ] Pornesc ETC Architect ca proces separat.');
     architectProcess = fork(architectPath, [], {
         cwd: __dirname,
