@@ -138,6 +138,20 @@ function addHistory(action, details = {}) {
 }
 
 async function notifyChannel(content, attachmentText = null, fileName = "etc-architect-raport.txt") {
+    const continutRaport = attachmentText === null
+        ? String(content)
+        : String(content) + "\\n\\n" + String(attachmentText);
+    if (typeof process.send === "function" && process.connected) {
+        process.send({
+            type: "etc:notification",
+            source: "architect",
+            title: "ETC ARCHITECT — RAPORT",
+            description: continutRaport.slice(0, 3500),
+            color: 0xD4AF37
+        });
+        console.log("[CENTRAL HUB] Raport transmis către ETC Craiova prin IPC.");
+        return true;
+    }
     try {
         const channel = await client.channels.fetch(NOTIFICATION_CHANNEL_ID);
 
@@ -1585,8 +1599,9 @@ async function generateArchitectReply(message) {
 client.on(Events.MessageCreate, async message => {
     try {
         if (message.author.bot || message.webhookId || !message.content?.trim()) return;
-        // In server, Architect raspunde numai la mentionare directa; in DM este adresat explicit.
-        if (message.inGuild() && (!client.user || !message.mentions.has(client.user.id))) return;
+        // În server, numai ETC Craiova comunică public cu membrii și clienții.
+        // Architect rămâne disponibil în DM, iar rapoartele sale sunt rutate intern prin IPC.
+        if (message.inGuild()) return;
         if (message.inGuild() && message.channelId === NOTIFICATION_CHANNEL_ID) return;
 
         const cooldownKey = message.channel.id + ":" + message.author.id;
