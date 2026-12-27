@@ -96,7 +96,8 @@ function isProtectedRole(role) {
     ));
 }
 
-function assertFounderRoleAboveArchitect(guild, me) {
+async function assertFounderRoleAboveArchitect(guild, me) {
+    await guild.roles.fetch();
     const founderRole = guild.roles.cache.get("1583136575179460638");
     if (!founderRole) throw new Error("Protectie ierarhie: rolul Fondator nu a fost gasit. Nu execut modificari asupra rolurilor.");
     if (me.roles.highest.position >= founderRole.position) {
@@ -772,7 +773,7 @@ async function preflightPlan(guild, data) {
     const plannedRoleNames = new Set(data.roles.map(item => item.name));
     const plannedCategoryNames = new Set(data.categories.map(item => item.name));
 
-    if (data.roles.length) assertFounderRoleAboveArchitect(guild, me);
+    if (data.roles.length) await assertFounderRoleAboveArchitect(guild, me);
 
     for (const item of data.roles) {
         const matches = roles.filter(role => role.name === item.name);
@@ -831,7 +832,7 @@ async function preflightPlan(guild, data) {
 async function executePlan(guild, data, actorId) {
     await preflightPlan(guild, data);
     const botMember = await guild.members.fetchMe();
-    if (data.roles.length) assertFounderRoleAboveArchitect(guild, botMember);
+    if (data.roles.length) await assertFounderRoleAboveArchitect(guild, botMember);
     const reason = "ETC Architect — aprobat de Fondator " + actorId;
     const report = {
         createdRoles: [], updatedRoles: [], keptRoles: [],
@@ -1504,7 +1505,7 @@ async function interactionHandler(interaction) {
             if (!me.permissions.has(FLAGS.ManageRoles)) {
                 throw new Error("ETC Architect nu are permisiunea Manage Roles. Nu s-a modificat nimic.");
             }
-            assertFounderRoleAboveArchitect(guild, me);
+            await assertFounderRoleAboveArchitect(guild, me);
 
             // Allowlist pentru aplicatiile/botii ETC cunoscuti. Aplicatiile Aventrix Ro sunt excluse intentionat.
             const etcBotIds = new Set([
@@ -1662,7 +1663,7 @@ async function interactionHandler(interaction) {
                 FLAGS.BanMembers, FLAGS.KickMembers, FLAGS.ModerateMembers
             ];
             const me = await guild.members.fetchMe();
-            assertFounderRoleAboveArchitect(guild, me);
+            await assertFounderRoleAboveArchitect(guild, me);
             if (user.bot) throw new Error("Aceasta comanda atribuie roluri doar membrilor umani.");
             if (!allowedName || protectedIds.has(role.id) || isProtectedRole(role) || role.managed || !role.editable ||
                 role.position >= me.roles.highest.position || dangerous.some(flag => role.permissions.has(flag))) {
