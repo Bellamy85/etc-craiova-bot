@@ -2807,6 +2807,13 @@ function pornesteETCArchitect() {
         DISCORD_GUILD_ID: process.env.ARCHITECT_DISCORD_GUILD_ID || '1583092125204218040',
         DISCORD_OWNER_ID: process.env.ARCHITECT_DISCORD_OWNER_ID || '1433505168712012017'
     };
+    // Fiecare agent primește numai propria cheie ETC Engine; cheia Fondatorului rămâne în procesul principal.
+    for (const secretName of [
+        'ETC_ENGINE_CRAIOVA_KEY',
+        'ETC_ENGINE_GUARDIAN_KEY',
+        'ETC_ENGINE_TEST_KEY',
+        'ETC_ENGINE_FOUNDER_KEY'
+    ]) delete architectEnv[secretName];
 
     console.log('[GAZDUIRE COMUNĂ] Pornesc ETC Architect ca proces separat.');
     architectProcess = fork(architectPath, [], {
@@ -2870,7 +2877,8 @@ function pornesteETCGuardian() {
         'PATH', 'HOME', 'TMPDIR', 'TMP', 'TEMP', 'NODE_ENV', 'NODE_OPTIONS',
         'NODE_PATH', 'TZ', 'LANG', 'LC_ALL',
         'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY',
-        'http_proxy', 'https_proxy', 'all_proxy', 'no_proxy'
+        'http_proxy', 'https_proxy', 'all_proxy', 'no_proxy',
+        'ETC_ENGINE_URL', 'ETC_ENGINE_GUARDIAN_KEY'
     ]) {
         if (process.env[key]) guardianEnv[key] = process.env[key];
     }
