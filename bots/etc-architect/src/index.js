@@ -61,7 +61,8 @@ const PROTECTED_ROLE_NAMES = new Set(["👑 fondator", "fondator"]);
 const HIGH_RISK_ROLE_PERMISSIONS = new Set([
     "Administrator", "ManageGuild", "ManageRoles", "ManageChannels", "ManageWebhooks",
     "ViewAuditLog", "BanMembers", "KickMembers", "ModerateMembers", "ManageMessages",
-    "ManageThreads", "ManageNicknames"
+    "ManageThreads", "ManageNicknames", "ManageGuildExpressions", "ManageEmojisAndStickers",
+    "ManageEvents", "MentionEveryone"
 ]);
 
 // Canalul privat pentru jurnalul automat ETC Architect.
@@ -262,8 +263,9 @@ async function archiveArtifact(type, title, content, metadata = {}) {
         JSON.stringify({ ...entry, content: String(content ?? "") }, null, 2)
     );
     const index = await readArchiveIndex();
-    index.unshift(entry);
-    await writeAtomicFile(ARCHIVE_INDEX_FILE, JSON.stringify(index, null, 2));
+    const updatedIndex = index.filter(item => item.id !== id);
+    updatedIndex.unshift(entry);
+    await writeAtomicFile(ARCHIVE_INDEX_FILE, JSON.stringify(updatedIndex, null, 2));
     return entry;
 }
 
@@ -643,6 +645,9 @@ function validateOverwrites(list, label) {
         }
         const allow = permissions(item.allow, label + ".allow");
         const deny = permissions(item.deny, label + ".deny");
+        if (allow.some(p => HIGH_RISK_ROLE_PERMISSIONS.has(p))) {
+            throw new Error(label + " incearca sa acorde o permisiune administrativa sau de moderare prin overwrite.");
+        }
         if (allow.some(p => deny.includes(p))) throw new Error("O permisiune nu poate fi simultan allow si deny.");
         return { target, allow, deny };
     });
@@ -782,9 +787,12 @@ async function preflightPlan(guild, data) {
     function checkOverwriteTargets(items, label) {
         for (const overwrite of items || []) {
             if (overwrite.target.type === "role") {
-                const targetRole = findRole(guild, overwrite.target);
-                const targetName = String(overwrite.target.name || targetRole?.name || "").trim().toLocaleLowerCase("ro");
-                if ((targetRole && isProtectedRole(targetRole)) || PROTECTED_ROLE_NAMES.has(targetName) ||
+                const targetMatches = overwrite.target.id
+                    ? [guild.roles.cache.get(overwrite.target.id)].filter(Boolean)
+                    : roles.filter(role => role.name === overwrite.target.name);
+                const targetName = String(overwrite.target.name || targetMatches[0]?.name || "").trim().toLocaleLowerCase("ro");
+                if (targetMatches.length > 1) throw new Error("Preverificare esuata: tinta de rol este ambigua in " + label + ".");
+                if (targetMatches.some(isProtectedRole) || PROTECTED_ROLE_NAMES.has(targetName) ||
                     (overwrite.target.id && PROTECTED_ROLE_IDS.has(overwrite.target.id))) {
                     throw new Error("Preverificare esuata: planul incearca sa schimbe permisiunile unui rol protejat in " + label + ".");
                 }
@@ -1131,10 +1139,7 @@ async function generatePlanWithAI(guild) {
     if (data.categories.length || data.channels.length) {
         throw new Error("Protectie: reorganizarea premium nu poate modifica categorii sau canale.");
     }
-    const protectedRoleIds = new Set([
-        "1583136575179460638", "1583355483958288488", "1583790789052338218",
-        "1584754069921079338", "1585281467884507300"
-    ]);
+    const protectedRoleIds = PROTECTED_ROLE_IDS;
     const seenRoleIds = new Set();
     for (const item of data.roles) {
         const matches = roles.filter(role => role.name === item.name);
