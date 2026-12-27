@@ -97,6 +97,7 @@ const command = new SlashCommandBuilder()
     .addSubcommand(s => s.setName("securitate").setDescription("Executa auditul de securitate si riscurile serverului"))
     .addSubcommand(s => s.setName("membri").setDescription("Inventariaza membrii si rolurile lor"))
     .addSubcommand(s => s.setName("boti").setDescription("Inventariaza toti botii din server, inclusiv offline"))
+    .addSubcommand(s => s.setName("organizeaza-membri").setDescription("Grupeaza botii ETC separat de membrii umani"))
     .addSubcommand(s => s.setName("atribuie-rol").setDescription("Atribuie unui membru un rol obisnuit permis")
         .addUserOption(o => o.setName("membru").setDescription("Membrul care primeste rolul").setRequired(true))
         .addRoleOption(o => o.setName("rol").setDescription("Rol de membru sau client").setRequired(true)));
@@ -1324,6 +1325,158 @@ async function interactionHandler(interaction) {
             await saveState();
             await notifyChannel("📋 ETC Architect — " + (sub === "boti" ? "inventar boți" : "inventar membri") + "\nTotal: " + selected.length, report, "etc-architect-" + sub + ".txt");
             return sendText(interaction, report, "etc-architect-" + sub + ".txt");
+        }
+
+        if (sub === "organizeaza-membri") {
+            if (process.env.ARCHITECT_ENABLE_GUILD_MEMBERS_INTENT !== "true") {
+                throw new Error("Pentru lista completa activeaza Server Members Intent in Discord Developer Portal si seteaza ARCHITECT_ENABLE_GUILD_MEMBERS_INTENT=true in FadeHost, apoi reporneste Architect.");
+            }
+
+            await deferPrivate(interaction);
+            const me = await guild.members.fetchMe();
+            if (!me.permissions.has(FLAGS.ManageRoles)) {
+                throw new Error("ETC Architect nu are permisiunea Manage Roles. Nu s-a modificat nimic.");
+            }
+
+            // Allowlist pentru aplicatiile/botii ETC cunoscuti. Aplicatiile Aventrix Ro sunt excluse intentionat.
+            const etcBotIds = new Set([
+                "1583784648276967497", // ETC Craiova
+                "1585273896309882923", // ETC Architect
+                "1584738011826880645", // ETC Guardian
+                "1585309285141975062", // ETC Test
+                "1584755166643626068", // ETC Manager
+                "1584764199689654314", // ETC Assist
+                "1584768246630973501", // ETC Assist - a doua aplicatie cunoscuta
+                "1584784370655301805", // ETC Payments
+                "1585491277393301516", // WhatsApp
+                "1585494815938969724"  // FB Messenger
+            ]);
+
+            const allMembers = await guild.members.fetch();
+            const etcBots = [...allMembers.values()].filter(member =>
+                member.user.bot && etcBotIds.has(member.id)
+            );
+            const presentIds = new Set(etcBots.map(member => member.id));
+            const missingIds = [...etcBotIds].filter(id => !presentIds.has(id));
+            const roleName = "BOȚI ETC";
+            let botRole = guild.roles.cache.find(role => role.name === roleName);
+
+            if (!botRole) {
+                botRole = await guild.roles.create({
+                    name: roleName,
+                    permissions: [],
+                    hoist: true,
+                    mentionable: false,
+                    reason: "Organizare vizuala conturi bot ETC la cererea Fondatorului"
+                });
+            } else {
+                if (botRole.managed || !botRole.editable) {
+                    throw new Error("Rolul BOȚI ETC exista, dar este gestionat sau nu poate fi editat de Architect. Nu s-au atribuit roluri.");
+                }
+                if (botRole.permissions.bitfield !== 0n) {
+                    throw new Error("Rolul BOȚI ETC existent are permisiuni. Pentru siguranta nu le modific si nu il atribui botilor; verifica rolul manual.");
+                }
+                if (!botRole.hoist) {
+                    botRole = await botRole.edit({
+                        hoist: true,
+                        reason: "Afisare separata a botilor ETC in lista de membri"
+                    });
+                }
+            }
+
+            // Architect poate muta roluri numai sub cel mai inalt rol propriu.
+            // Pozitionam rolul comun cat mai sus posibil fara a depasi ierarhia botului.
+            const targetPosition = Math.max(1, me.roles.highest.position - 1);
+            if (botRole.position >= me.roles.highest.position) {
+                throw new Error("Rolul BOȚI ETC este la/deasupra rolului Architect. Ridica rolul ETC Architect in ierarhie; nu am incercat sa modific roluri superioare.");
+            }
+            if (botRole.position !== targetPosition) {
+                botRole = await botRole.setPosition(targetPosition, {
+                    reason: "Pozitionare rol comun BOȚI ETC sub rolul de administrare Architect"
+                });
+            }
+
+            const assigned = [];
+            const alreadyAssigned = [];
+            const failed = [];
+            for (const member of etcBots) {
+                try {
+                    if (member.roles.cache.has(botRole.id)) {
+                        alreadyAssigned.push(member.id);
+                    } else {
+                        await member.roles.add(botRole, "Organizare conturi bot ETC - comanda unica a Fondatorului");
+                        const refreshed = await guild.members.fetch(member.id);
+                        if (refreshed.roles.cache.has(botRole.id)) assigned.push(member.id);
+                        else failed.push({ id: member.id, reason: "Discord nu a confirmat rolul dupa atribuire." });
+                    }
+                } catch (error) {
+                    failed.push({ id: member.id, reason: error.message || "Eroare necunoscuta" });
+                }
+            }
+
+            const refreshedRole = await guild.roles.fetch(botRole.id);
+            const verified = [];
+            for (const id of [...assigned, ...alreadyAssigned]) {
+                const member = await guild.members.fetch(id).catch(() => null);
+                if (member?.roles.cache.has(refreshedRole.id)) verified.push(id);
+            }
+
+            const higherHoistedRoles = [...guild.roles.cache.values()]
+                .filter(role => role.id !== refreshedRole.id && role.hoist && role.position > refreshedRole.position)
+                .sort((a, b) => b.position - a.position)
+                .map(role => role.name + " (poz. " + role.position + ")");
+            const report = [
+                "ETC ARCHITECT — ORGANIZARE MEMBRI",
+                "Server: " + guild.name,
+                "Rol comun: " + refreshedRole.name + " | ID " + refreshedRole.id,
+                "Afisare separata (hoist): " + (refreshedRole.hoist ? "DA" : "NU"),
+                "Pozitie rol: " + refreshedRole.position + " | rol maxim Architect: " + me.roles.highest.position,
+                "Botii ETC prezenti: " + etcBots.length,
+                "Rol atribuit acum: " + assigned.length,
+                "Avea deja rolul: " + alreadyAssigned.length,
+                "Verificati cu succes: " + verified.length,
+                "Atribuiri esuate: " + failed.length,
+                "Aplicatii ETC absente de pe server: " + missingIds.length,
+                "",
+                "BOTI ETC VERIFICATI:",
+                ...(verified.length ? verified.map(id => {
+                    const member = allMembers.get(id);
+                    return "- " + (member?.user.tag || id) + " | " + id + " | rol BOȚI ETC confirmat";
+                }) : ["- Niciun bot ETC nu a putut fi confirmat cu rolul comun."]),
+                "",
+                "APLICATII ETC NEPREZENTE:",
+                ...(missingIds.length ? missingIds.map(id => "- " + id) : ["- Toate ID-urile ETC din lista sunt prezente."]),
+                "",
+                "ERORI:",
+                ...(failed.length ? failed.map(item => "- " + item.id + ": " + item.reason) : ["- Nicio eroare la atribuire."]),
+                "",
+                "ALTE ROLURI HOISTED DEASUPRA ROLULUI BOȚI ETC:",
+                ...(higherHoistedRoles.length ? higherHoistedRoles.map(name => "- " + name) : ["- Niciunul."]),
+                "",
+                "NOTA: Discord poate afisa membrii offline in lista completa; aceasta comanda nu le schimba prezenta. Rolurile si permisiunile existente ale oamenilor nu sunt modificate."
+            ].join("\n");
+
+            addHistory("organizare_membri_boti_etc", {
+                roleId: refreshedRole.id,
+                rolePosition: refreshedRole.position,
+                present: etcBots.length,
+                assigned: assigned.length,
+                alreadyAssigned: alreadyAssigned.length,
+                verified: verified.length,
+                failed,
+                missingIds,
+                higherHoistedRoles
+            });
+            state.lastReport = { at: nowIso(), text: report, counts: null, warnings: failed.map(item => item.reason) };
+            await saveState();
+            await notifyChannel(
+                "🤖 ETC Architect — organizare membri finalizata\nBoți ETC prezenti: " + etcBots.length +
+                " | Roluri noi: " + assigned.length + " | Verificati: " + verified.length +
+                " | Erori: " + failed.length + " | Aplicatii absente: " + missingIds.length,
+                report,
+                "etc-architect-organizare-membri.txt"
+            );
+            return sendText(interaction, report, "etc-architect-organizare-membri.txt");
         }
 
         if (sub === "atribuie-rol") {
