@@ -220,7 +220,29 @@ async function readArchiveIndex() {
         return parsed;
     } catch (error) {
         if (error.code === "ENOENT") return [];
-        throw new Error("Arhiva nu poate fi citita: " + error.message);
+        console.error("[ARHIVA] Index invalid; incerc reconstruirea din fisierele salvate:", error.message);
+        const recovered = [];
+        for (const [type, folder] of Object.entries(ARCHIVE_FOLDER_BY_TYPE)) {
+            const directory = path.join(ARCHIVE_DIR, folder);
+            const files = await fs.readdir(directory).catch(readError => {
+                if (readError.code === "ENOENT") return [];
+                throw readError;
+            });
+            for (const name of files.filter(item => item.endsWith(".json"))) {
+                try {
+                    const artifact = JSON.parse(await fs.readFile(path.join(directory, name), "utf8"));
+                    if (artifact && artifact.id && artifact.type === type && typeof artifact.content === "string") {
+                        const { content, ...entry } = artifact;
+                        recovered.push(entry);
+                    }
+                } catch (readError) {
+                    console.error("[ARHIVA] Fisier ignorat la reconstruirea indexului:", name, readError.message);
+                }
+            }
+        }
+        recovered.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+        await writeAtomicFile(ARCHIVE_INDEX_FILE, JSON.stringify(recovered, null, 2));
+        return recovered;
     }
 }
 
@@ -1367,7 +1389,8 @@ async function interactionHandler(interaction) {
                 const result = await executePlan(guild, approvedPlan.data, interaction.user.id);
                 state.lastPlan = approvedPlan;
                 state.lastReport = { at: nowIso(), text: executionReport(result), counts: null, warnings: result.warnings };
-                await archiveArtifact("execution", "Executie plan " + approvedPlan.id, executionReport(result), { planId: approvedPlan.id, result });
+                await archiveArtifact("execution", "Executie plan " + approvedPlan.id, executionReport(result), { planId: approvedPlan.id, result })
+                    .catch(archiveError => console.error("[ARHIVA] Executia a reusit, dar raportul nu a putut fi arhivat:", archiveError.message));
                 state.pendingPlan = null;
                 state.expiresAt = 0;
                 state.approved = false;
@@ -1608,6 +1631,8 @@ async function interactionHandler(interaction) {
                 higherHoistedRoles
             });
             state.lastReport = { at: nowIso(), text: report, counts: null, warnings: failed.map(item => item.reason) };
+            await archiveArtifact("report", "Organizare membri si boti ETC", report, { verified: verified.length, failed: failed.length })
+                .catch(error => console.error("[ARHIVA] Nu am putut salva raportul de organizare:", error.message));
             await saveState();
             await notifyChannel(
                 "🤖 ETC Architect — organizare membri finalizata\nBoți ETC prezenti: " + etcBots.length +
