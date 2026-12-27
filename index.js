@@ -22,6 +22,7 @@ const {
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { fork } = require('node:child_process');
+const { createEngineClient } = require('./lib/etc-engine-client');
 require('dotenv').config();
 
 // ======================================================
@@ -160,6 +161,13 @@ if (!process.env.GROQ_API_KEY) {
 // CLIENT DISCORD
 // ======================================================
 
+const engineClient = createEngineClient({
+    agent: 'craiova',
+    key: process.env.ETC_ENGINE_CRAIOVA_KEY,
+    baseUrl: process.env.ETC_ENGINE_URL,
+    logger: console
+});
+
 const client = new Client({
     intents: [
         GatewayIntentBits.Guilds,
@@ -182,6 +190,15 @@ const comenzi = [
     new SlashCommandBuilder()
         .setName('servicii')
         .setDescription('Afișează catalogul de servicii ETC Craiova.')
+        .toJSON(),
+
+    new SlashCommandBuilder()
+        .setName('engine')
+        .setDescription('Coordonare internă a agenților ETC')
+        .addSubcommand(s => s.setName('status').setDescription('Verifică legătura cu cei trei agenți specializați'))
+        .addSubcommand(s => s.setName('teste').setDescription('Solicită suita completă de teste ETC Test'))
+        .addSubcommand(s => s.setName('aproba').setDescription('Aprobă o sarcină cu risc ridicat').addStringOption(o => o.setName('id').setDescription('ID-ul sarcinii').setRequired(true)))
+        .addSubcommand(s => s.setName('respinge').setDescription('Respinge o sarcină cu risc ridicat').addStringOption(o => o.setName('id').setDescription('ID-ul sarcinii').setRequired(true)))
         .toJSON(),
 
     new SlashCommandBuilder()
@@ -2350,6 +2367,71 @@ async function inregistreazaCuratareChat(interaction, canal, rezultat) {
 // GESTIONARE INTERACȚIUNI
 // ======================================================
 
+async function asteaptaRezultatEngine(taskId, timeoutMs = 45000) {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+        const envelope = await engineClient.getTask(taskId);
+        const task = envelope?.task;
+        if (task && ['succeeded', 'failed', 'rejected'].includes(task.status)) return task;
+        await new Promise(resolve => setTimeout(resolve, 1500));
+    }
+    return { id: taskId, status: 'timeout', error: 'Agentul nu a confirmat sarcina în intervalul permis.' };
+}
+
+async function gestioneazaComandaEngine(interaction) {
+    if (interaction.user.id !== interaction.guild?.ownerId) {
+        return raspunsPrivat(interaction, '⛔ Acces rezervat Fondatorului.');
+    }
+    const subcommand = interaction.options.getSubcommand();
+    if (subcommand === 'aproba' || subcommand === 'respinge') {
+        const id = interaction.options.getString('id', true);
+        const decision = subcommand === 'aproba' ? 'approve' : 'reject';
+        try {
+            const result = await engineClient.decide(id, decision);
+            return raspunsPrivat(interaction, (decision === 'approve' ? '✅ Sarcina aprobată: ' : '⛔ Sarcina respinsă: ') + result.task.id);
+        } catch (error) {
+            return raspunsPrivat(interaction, 'Nu am putut înregistra decizia: ' + error.message);
+        }
+    }
+
+    if (!process.env.ETC_ENGINE_URL || !process.env.ETC_ENGINE_CRAIOVA_KEY) {
+        return raspunsPrivat(interaction, 'Motorul comun nu este configurat încă în FadeHost. Nu am trimis nicio sarcină.');
+    }
+
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+    const targets = subcommand === 'teste'
+        ? [{ agent: 'test', type: 'test_suite' }]
+        : ['architect', 'guardian', 'test'].map(agent => ({ agent, type: 'health_check' }));
+
+    try {
+        const created = await Promise.all(targets.map(item =>
+            engineClient.submitTask(item.agent, item.type, { requested_by: interaction.user.id })
+        ));
+        const results = await Promise.all(created.map(async (envelope, index) => {
+            const task = envelope.task;
+            return { agent: targets[index].agent, task: await asteaptaRezultatEngine(task.id, subcommand === 'teste' ? 90000 : 45000) };
+        }));
+        const lines = results.map(({ agent, task }) => {
+            if (task.status === 'succeeded') {
+                const details = task.result || {};
+                if (agent === 'test') return '🧪 **ETC Test:** ' + (details.passed ?? '—') + ' PASS / ' + (details.failed ?? '—') + ' FAIL.';
+                return '✅ **' + agent.toUpperCase() + ':** răspuns primit.';
+            }
+            return '⚠️ **' + agent.toUpperCase() + ':** ' + (task.status === 'timeout' ? 'fără răspuns în timp util' : (task.error || task.status)) + '.';
+        });
+        const embed = new EmbedBuilder()
+            .setColor(results.every(item => item.task.status === 'succeeded') ? 0x2ECC71 : 0xE67E22)
+            .setTitle(subcommand === 'teste' ? 'ETC ENGINE — SUITA DE TESTE' : 'ETC ENGINE — STATUS AGENȚI')
+            .setDescription(lines.join('\n'))
+            .setTimestamp()
+            .setFooter({ text: 'ETC Craiova • coordonare centrală' });
+        await interaction.editReply({ embeds: [embed] });
+        await trimiteInCanalPrivat('notificari', { embeds: [embed] }).catch(() => {});
+    } catch (error) {
+        await interaction.editReply('Motorul central nu a putut finaliza solicitarea: ' + error.message);
+    }
+}
+
 client.on(Events.InteractionCreate, async interaction => {
     try {
         // ----------------------------------------------
@@ -2357,6 +2439,7 @@ client.on(Events.InteractionCreate, async interaction => {
         // ----------------------------------------------
 
         if (interaction.isChatInputCommand()) {
+            if (interaction.commandName === 'engine') return await gestioneazaComandaEngine(interaction);
             if (interaction.commandName === 'curata-chat') {
                 if (!interaction.guild || interaction.guild.id !== GUILD_ID) {
                     return raspunsPrivat(interaction, 'Această comandă este disponibilă numai pe serverul ETC Craiova.');
@@ -2854,6 +2937,7 @@ function opresteGazduireaComuna(signal) {
     if (guardianProcess && !guardianProcess.killed) {
         guardianProcess.kill(signal);
     }
+    engineClient.stop();
     client.destroy();
 }
 
@@ -2863,6 +2947,10 @@ process.once('SIGTERM', () => opresteGazduireaComuna('SIGTERM'));
 client.login(process.env.DISCORD_TOKEN)
     .then(() => {
         console.log('[GAZDUIRE COMUNĂ] ETC Craiova este conectat; verific pornirea celorlalți boți configurați.');
+        engineClient.start(async task => {
+            if (task.task_type === 'health_check') return { agent: 'craiova', online: client.isReady(), botId: client.user.id, guildId: GUILD_ID };
+            throw new Error('Tip de sarcină ETC Craiova necunoscut: ' + task.task_type);
+        });
         pornesteETCArchitect();
         pornesteETCGuardian();
     })
