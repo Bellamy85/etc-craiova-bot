@@ -1682,7 +1682,8 @@ async function interactionHandler(interaction) {
             const requestedId = interaction.options.getString("id");
             if (requestedId) {
                 const artifact = await readArchiveArtifact(requestedId);
-                return sendText(interaction, artifact.content, "etc-architect-" + artifact.type + "-" + artifact.id + ".txt");
+                const extension = artifact.type === "plan" || artifact.type === "configuration" ? "json" : "txt";
+                return sendText(interaction, artifact.content, "etc-architect-" + artifact.type + "-" + artifact.id + "." + extension);
             }
             const query = (interaction.options.getString("cauta") || "").trim().toLocaleLowerCase("ro");
             const index = await readArchiveIndex();
