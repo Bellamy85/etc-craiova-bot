@@ -2291,6 +2291,11 @@ async function stergeMesajeDinDiscutie(canal, limita) {
 
     for (let index = 0; index < recente.length; index += 100) {
         const lot = recente.slice(index, index + 100);
+        if (lot.length === 1) {
+            await lot[0].delete();
+            sterse += 1;
+            continue;
+        }
         const rezultat = await canal.bulkDelete(lot, true);
         sterse += rezultat.size;
     }
@@ -2593,7 +2598,7 @@ client.once(Events.ClientReady, async () => {
             { body: comenzi }
         );
 
-        console.log('[COMENZI] /meniu și /servicii au fost înregistrate pentru aplicația ETC Craiova.');
+        console.log('[COMENZI] /meniu, /servicii și /curata-chat au fost înregistrate pentru aplicația ETC Craiova.');
 
         const guild = obtineGuild();
 
