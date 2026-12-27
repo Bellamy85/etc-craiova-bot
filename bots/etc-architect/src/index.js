@@ -232,7 +232,7 @@ async function archiveArtifact(type, title, content, metadata = {}) {
     const entry = {
         id, type, title: String(title || "Fisier ETC Architect").slice(0, 160), createdAt,
         file: folder + "/" + id + ".json",
-        summary: String(content || "").replace(/\\s+/g, " ").slice(0, 1800),
+        summary: String(content || "").replace(/\s+/g, " ").slice(0, 1800),
         metadata
     };
     await writeAtomicFile(
@@ -246,7 +246,7 @@ async function archiveArtifact(type, title, content, metadata = {}) {
 }
 
 async function readArchiveArtifact(id) {
-    if (typeof id !== "string" || !/^\\d{14}-[a-f0-9]{8}$/.test(id)) throw new Error("ID de arhiva invalid.");
+    if (typeof id !== "string" || !/^\d{14}-[a-f0-9]{8}$/.test(id)) throw new Error("ID de arhiva invalid.");
     const index = await readArchiveIndex();
     const entry = index.find(item => item.id === id);
     if (!entry || !ARCHIVE_FOLDER_BY_TYPE[entry.type]) throw new Error("Nu gasesc fisierul cu ID-ul " + id + ".");
@@ -1190,6 +1190,7 @@ async function interactionHandler(interaction) {
             await deferPrivate(interaction);
             await guild.roles.fetch();
             const report = rolesReport(guild);
+            await archiveArtifact("report", "Inventar roluri", report).catch(error => console.error("[ARHIVA] Nu am putut salva inventarul rolurilor:", error.message));
             await notifyChannel("📚 ETC Architect — inventar roluri\nServer: " + guild.name, report, "etc-architect-roluri.txt");
             return sendText(interaction, report, "etc-architect-roluri.txt");
         }
@@ -1198,6 +1199,7 @@ async function interactionHandler(interaction) {
             await deferPrivate(interaction);
             await guild.channels.fetch();
             const report = channelsReport(guild);
+            await archiveArtifact("report", "Inventar canale si categorii", report).catch(error => console.error("[ARHIVA] Nu am putut salva inventarul canalelor:", error.message));
             await notifyChannel("🗂️ ETC Architect — inventar canale si categorii\nServer: " + guild.name, report, "etc-architect-canale.txt");
             return sendText(interaction, report, "etc-architect-canale.txt");
         }
@@ -1206,6 +1208,7 @@ async function interactionHandler(interaction) {
             await deferPrivate(interaction);
             await Promise.all([guild.roles.fetch(), guild.channels.fetch()]);
             const report = permissionsReport(guild);
+            await archiveArtifact("report", "Raport permisiuni explicite", report).catch(error => console.error("[ARHIVA] Nu am putut salva raportul de permisiuni:", error.message));
             await notifyChannel("🔐 ETC Architect — raport permisiuni explicite\nServer: " + guild.name, report, "etc-architect-permisiuni.txt");
             return sendText(interaction, report, "etc-architect-permisiuni.txt");
         }
@@ -1455,6 +1458,8 @@ async function interactionHandler(interaction) {
             }
             if (selected.length > 150) lines.push("\nLista limitata la primele 150 intrari; totalul este complet.");
             const report = lines.join("\n");
+            await archiveArtifact("report", sub === "boti" ? "Inventar boti ETC" : "Inventar membri", report, { total: selected.length })
+                .catch(error => console.error("[ARHIVA] Nu am putut salva inventarul:", error.message));
             addHistory(sub === "boti" ? "inventar_boti" : "inventar_membri", { total: selected.length });
             await saveState();
             await notifyChannel("📋 ETC Architect — " + (sub === "boti" ? "inventar boți" : "inventar membri") + "\nTotal: " + selected.length, report, "etc-architect-" + sub + ".txt");
@@ -1663,7 +1668,7 @@ async function interactionHandler(interaction) {
                 ) : ["Nu am gasit fisiere care sa corespunda cautarii."]),
                 "",
                 "Pentru deschidere: /architect arhiva id:<ID>"
-            ].join("\\n");
+            ].join("\n");
             return sendText(interaction, report, "etc-architect-arhiva.txt");
         }
 
