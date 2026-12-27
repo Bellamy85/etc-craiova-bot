@@ -158,7 +158,12 @@ async function replyPrivate(interaction, content, files = []) {
 }
 
 function getRiskPermissions(role) {
-    return HIGH_RISK_PERMISSIONS.filter(name => role.permissions.has(FLAGS[name]));
+    return HIGH_RISK_PERMISSIONS.filter(name => {
+        // ViewAuditLog este necesar pentru investigatiile Guardian; ramane semnalat
+        // ca permisiune sensibila pentru toate celelalte roluri.
+        if (name === "ViewAuditLog" && role.id === "1584754069921079338") return false;
+        return role.permissions.has(FLAGS[name]);
+    });
 }
 async function inspectGuild(guild) {
     const [roles, channels, me] = await Promise.all([
@@ -203,7 +208,7 @@ async function inspectGuild(guild) {
         { id: "1583136575179460638", label: "Fondator", relation: "above" },
         { id: "1583355483958288488", label: "Vicepresedinte", relation: "above" },
         { id: "1583790789052338218", label: "ETC Craiova", relation: "above" },
-        { id: "1585281467884507300", label: "ETC Architect", relation: "below" }
+        { id: "1585281467884507300", label: "ETC Architect", relation: "above" }
     ];
     for (const expected of expectedHierarchy) {
         const role = roles.get(expected.id);
