@@ -53,6 +53,11 @@ if (!Number.isFinite(SCAN_INTERVAL_HOURS) || SCAN_INTERVAL_HOURS < 1) {
 
 // Roluri ETC care nu pot fi modificate de Guardian. Protejarea din cod
 // completeaza ierarhia Discord; nu o inlocuieste.
+// Xenon este exceptat numai de la alerta de eliminare; celelalte alerte de securitate rămân active.
+const EXCLUDED_BOT_REMOVAL_ALERT_IDS = new Set([
+    "416358583220043796" // Xenon
+]);
+
 const PROTECTED_ROLE_IDS = new Set([
     "1583136575179460638", // Fondator
     "1583355483958288488", // Vicepresedinte
@@ -322,6 +327,10 @@ client.on(Events.GuildMemberAdd, async member => {
 
 client.on(Events.GuildMemberRemove, async member => {
     if (member.guild.id !== GUILD_ID || !member.user?.bot) return;
+    if (EXCLUDED_BOT_REMOVAL_ALERT_IDS.has(member.id)) {
+        console.log("[GUARDIAN] Alerta de eliminare ignorată pentru botul exceptat Xenon (" + member.id + ").");
+        return;
+    }
     await alertOnce("bot-remove-" + member.id, "BOT ELIMINAT DE PE SERVER",
         "Un bot a fost eliminat de pe server.\nBot: " + member.user.tag + "\nID: " + member.id +
         "\nVerificati audit log pentru actor si confirmati daca eliminarea a fost autorizata.");
