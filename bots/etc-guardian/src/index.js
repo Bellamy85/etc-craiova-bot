@@ -569,7 +569,7 @@ client.once(Events.ClientReady, async ready => {
         console.log("[GUARDIAN] Monitorizare pornita; nicio modificare automata a serverului.");
         await sendNotice("ONLINE", "Bot: " + ready.user.tag + "\nServer: " + guild.name +
             "\nRol principal: " + me.roles.highest.name + " | pozitie " + me.roles.highest.position +
-            "\nComenzi: /guardian status, /guardian inspectie, /guardian audit, /guardian ajutor" +
+            "\\nComenzi: /guardian status, /guardian inspectie, /guardian audit, /guardian acces, /guardian boti, /guardian ajutor" +
             "\nMod: monitorizare si audit numai in citire.");
         await runInspection(guild, "initiala");
         setInterval(() => runInspection(guild, "periodica").catch(error =>
