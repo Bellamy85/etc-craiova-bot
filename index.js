@@ -2260,6 +2260,12 @@ async function verificaCanaleProiect() {
 // CURĂȚARE CONTROLATĂ A CANALELOR DE DISCUȚII
 // ======================================================
 
+function esteCanalDiscutiiCuratabil(canal) {
+    if (!canal || canal.type !== ChannelType.GuildText) return false;
+    const numeNormalizat = canal.name.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
+    return /^discutii-(2|3)$/u.test(numeNormalizat);
+}
+
 async function obtineMesajePentruCuratare(canal, limita) {
     const rezultate = [];
     let inainteDe = null;
@@ -2340,7 +2346,7 @@ client.on(Events.InteractionCreate, async interaction => {
 
                 const canal = interaction.options.getChannel('canal', true);
                 const limita = interaction.options.getInteger('numar') || 100;
-                if (!canal || canal.type !== ChannelType.GuildText || !/^discutii-(2|3)$/u.test(canal.name)) {
+                if (!canal || !esteCanalDiscutiiCuratabil(canal)) {
                     return raspunsPrivat(interaction, 'Pentru protecția serverului, comanda acceptă numai canalele #discutii-2 și #discutii-3. Niciun alt canal nu poate fi curățat.');
                 }
 
@@ -2418,7 +2424,7 @@ client.on(Events.InteractionCreate, async interaction => {
                 }
 
                 const canal = await interaction.guild.channels.fetch(canalId).catch(() => null);
-                if (!canal || canal.type !== ChannelType.GuildText || !/^discutii-(2|3)$/u.test(canal.name)) {
+                if (!canal || !esteCanalDiscutiiCuratabil(canal)) {
                     return raspunsPrivat(interaction, 'Canalul nu mai este eligibil pentru curățare. Nu am șters nimic.');
                 }
 
