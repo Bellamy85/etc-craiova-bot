@@ -2474,7 +2474,7 @@ client.on(Events.InteractionCreate, async interaction => {
                     await notificaFondator(
                         '⚠️ EROARE LA CURĂȚAREA CHATULUI',
                         'Canal: #' + canal.name + '\\nFondator: ' + interaction.user.tag +
-                        '\\nMesaje verificate: până la ' + limita + '\\nEroare: ' + (eroare.message || 'necunoscută')
+                        '\\nMesaje verificate: ' + solicitare.mesaje.length + '\\nEroare: ' + (eroare.message || 'necunoscută')
                     ).catch(() => {});
                 }
                 return;
