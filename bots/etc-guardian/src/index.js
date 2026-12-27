@@ -104,6 +104,17 @@ function clip(value, max = 3500) { return String(value || "").slice(0, max); }
 async function sendNotice(title, description, color = 0xD4AF37) {
     const body = "🛡️ **ETC GUARDIAN — " + title + "**\n" + clip(description, 3500);
     console.log("[GUARDIAN] " + title + ": " + clip(description, 1800).replace(/\n/g, " | "));
+    if (typeof process.send === "function" && process.connected) {
+        process.send({
+            type: "etc:notification",
+            source: "guardian",
+            title: "ETC GUARDIAN — " + String(title).slice(0, 160),
+            description: clip(description, 3500),
+            color: Number.isInteger(color) ? color : 0xD4AF37
+        });
+        console.log("[CENTRAL HUB] Alerta transmisă către ETC Craiova prin IPC.");
+        return true;
+    }
     if (!NOTIFICATION_CHANNEL_ID) {
         console.warn("[GUARDIAN] GUARDIAN_NOTIFICATION_CHANNEL_ID nu este configurat; notificarea a ramas in consola.");
         return false;
