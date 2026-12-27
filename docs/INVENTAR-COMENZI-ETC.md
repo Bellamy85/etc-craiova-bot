@@ -11,10 +11,10 @@ Acest inventar separă comenzile confirmate în cod de comenzile care nu au putu
 |---|---|---|
 | /meniu | Publică meniurile oficiale ETC Craiova. | Utilizatori cu acces la comandă |
 | /servicii | Afișează catalogul serviciilor. | Utilizatori cu acces la comandă |
-| /curata-chat | Curăță mesaje din #discutii-2 sau #discutii-3, numai după previzualizare și confirmarea Fondatorului. Mesajele fixate sunt păstrate; sunt acceptate maximum 500 de mesaje la o operațiune. | Exclusiv Fondatorul |
+| /curata-chat | Curăță mesaje din #discuții-2 sau #discuții-3, numai după previzualizare și confirmarea Fondatorului. Mesajele fixate sunt păstrate; sunt acceptate maximum 500 de mesaje la o operațiune. | Exclusiv Fondatorul |
 
 **Protecții pentru /curata-chat:**
-- Nu acceptă alte canale decât discutii-2 și discutii-3.
+- Nu acceptă alte canale decât discuții-2 și discuții-3.
 - Verifică permisiunile botului înainte de operațiune.
 - Afișează numărul de mesaje înainte de ștergere și cere confirmare.
 - Păstrează mesajele fixate.
