@@ -2,6 +2,7 @@ require("dotenv").config();
 
 const fs = require("node:fs/promises");
 const path = require("node:path");
+const { createEngineClient } = require("../../../lib/etc-engine-client");
 const crypto = require("node:crypto");
 
 const {
@@ -110,6 +111,13 @@ const architectIntents = [
 ];
 if (process.env.ARCHITECT_ENABLE_GUILD_MEMBERS_INTENT === "true") architectIntents.push(GatewayIntentBits.GuildMembers);
 const client = new Client({ intents: architectIntents, partials: [Partials.Channel] });
+
+const engineClient = createEngineClient({
+    agent: "architect",
+    key: process.env.ETC_ENGINE_ARCHITECT_KEY,
+    baseUrl: process.env.ETC_ENGINE_URL,
+    logger: console
+});
 
 const state = {
     pendingPlan: null,
@@ -1629,6 +1637,22 @@ client.once(Events.ClientReady, async ready => {
             body: [command.toJSON()]
         });
         const guild = await ready.guilds.fetch(GUILD_ID);
+        engineClient.start(async task => {
+            if (task.task_type !== "health_check") {
+                throw new Error("Tip de sarcină Architect necunoscut: " + task.task_type);
+            }
+            const me = await guild.members.fetchMe();
+            return {
+                agent: "architect",
+                online: client.isReady(),
+                botId: ready.user.id,
+                guildId: guild.id,
+                guildName: guild.name,
+                role: me.roles.highest.name,
+                rolePosition: me.roles.highest.position,
+                permissions: me.permissions.toArray()
+            };
+        });
         console.log("ETC ARCHITECT ONLINE: " + ready.user.tag + " | " + guild.name);
         console.log("Comenzi slash inregistrate: status, ajutor, inspectie, roluri, canale, permisiuni, audit, raport, genereaza, importa, plan, previzualizeaza, aprobare, aplica, istoric, diagnostic, securitate, membri, boti, atribuie-rol.");
         console.log("Executie numai dupa aprobarea explicita a Fondatorului.");
@@ -1653,6 +1677,9 @@ client.once(Events.ClientReady, async ready => {
         process.exitCode = 1;
     }
 });
+
+process.once("SIGINT", () => engineClient.stop());
+process.once("SIGTERM", () => engineClient.stop());
 
 client.on(Events.Error, error => console.error("Discord error:", error));
 
