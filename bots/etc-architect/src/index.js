@@ -233,7 +233,7 @@ async function loadState() {
         state.lastReport = saved.lastReport || null;
         state.lastInspectionAt = saved.lastInspectionAt || null;
         state.history = Array.isArray(saved.history) ? saved.history.slice(0, 100) : [];
-        state.memories = Array.isArray(saved.memories) ? saved.memories.slice(-500) : [];
+        state.memories = Array.isArray(saved.memories) ? saved.memories : [];
 
         if (state.pendingPlan && Date.now() > state.expiresAt) {
             state.pendingPlan = null;
@@ -254,6 +254,74 @@ async function loadState() {
     } catch (error) {
         projectKnowledge = [];
         console.error("[MEMORIE] Nu am putut încărca baza de cunoștințe:", error.message);
+    }
+}
+
+let memorySyncInProgress = false;
+let memorySyncTimer = null;
+let memoryStoreStatus = "ne verificat";
+
+async function syncPersistentMemory() {
+    if (memorySyncInProgress) return false;
+    memorySyncInProgress = true;
+    try {
+        const remoteEntries = [];
+        let offset = 0;
+        let total = 0;
+        do {
+            const page = await engineClient.getMemory({ limit: 500, offset });
+            if (!page || !Array.isArray(page.entries)) {
+                throw new Error("Hub a returnat un răspuns invalid pentru memoria Architect.");
+            }
+            total = Number(page.total || 0);
+            remoteEntries.push(...page.entries);
+            offset += page.entries.length;
+            if (page.entries.length === 0 || offset >= total) break;
+        } while (offset < total);
+
+        const localById = new Map(state.memories.map(item => [String(item.id), item]));
+        for (const item of remoteEntries) {
+            if (!localById.has(String(item.id))) {
+                const normalized = {
+                    id: String(item.id),
+                    category: item.category || "nota_fondator",
+                    title: item.title || "Notă ETC",
+                    content: item.content || "",
+                    createdAt: item.created_at || nowIso(),
+                    createdBy: item.created_by || "founder"
+                };
+                state.memories.push(normalized);
+                localById.set(normalized.id, normalized);
+            }
+        }
+
+        let uploaded = 0;
+        for (const item of state.memories) {
+            if (remoteEntries.some(remote => String(remote.id) === String(item.id))) continue;
+            await engineClient.saveMemory({
+                id: item.id,
+                category: item.category || "nota_fondator",
+                title: item.title || "Notă ETC",
+                content: item.content,
+                created_by: item.createdBy || item.created_by || OWNER_ID
+            });
+            uploaded++;
+        }
+
+        state.memories.sort((a, b) =>
+            new Date(a.createdAt || a.created_at || 0).getTime() -
+            new Date(b.createdAt || b.created_at || 0).getTime()
+        );
+        await saveState();
+        memoryStoreStatus = "conectată";
+        console.log("[MEMORIE] Hub sincronizat. Înregistrări: " + state.memories.length + "; note încărcate: " + uploaded + ".");
+        return true;
+    } catch (error) {
+        memoryStoreStatus = "în așteptare";
+        console.error("[MEMORIE] Sincronizarea PostgreSQL nu a reușit; notele locale au fost păstrate:", error.message);
+        return false;
+    } finally {
+        memorySyncInProgress = false;
     }
 }
 
@@ -1580,11 +1648,20 @@ async function interactionHandler(interaction) {
                     createdAt: nowIso(),
                     createdBy: interaction.user.id
                 });
-                state.memories = state.memories.slice(-500);
                 addHistory("memorie_adaugata", { characters: safeContent.length });
                 await saveState();
-                await notifyChannel("🧠 ETC Architect — memorie permanentă actualizată.\nNotă nouă salvată în memoria locală protejată.");
-                return replyPrivate(interaction, "Am salvat informația în memoria permanentă ETC Architect. Va fi încărcată și folosită în conversațiile viitoare.");
+                const synced = await syncPersistentMemory();
+                await notifyChannel(
+                    "🧠 ETC Architect — memorie actualizată.\n" +
+                    (synced ? "Notă salvată în PostgreSQL ETC Hub și în copia locală."
+                        : "Notă salvată local; sincronizarea cu PostgreSQL ETC Hub este în așteptare.")
+                );
+                return replyPrivate(
+                    interaction,
+                    synced
+                        ? "Informația a fost salvată în memoria permanentă PostgreSQL din ETC Hub și în copia locală."
+                        : "Informația a fost salvată local. Hub nu este disponibil acum; Architect va reîncerca automat sincronizarea."
+                );
             }
             const report = "ETC ARCHITECT — MEMORIE PERMANENTĂ\n\n" +
                 "Bază de proiect: " + projectKnowledge.length + " înregistrări.\n" +
@@ -1702,6 +1779,15 @@ client.once(Events.ClientReady, async ready => {
             body: [command.toJSON()]
         });
         const guild = await ready.guilds.fetch(GUILD_ID);
+        await syncPersistentMemory();
+        if (!memorySyncTimer) {
+            memorySyncTimer = setInterval(() => {
+                syncPersistentMemory().catch(error =>
+                    console.error("[MEMORIE] Reîncercare neașteptată eșuată:", error.message)
+                );
+            }, 5 * 60 * 1000);
+            memorySyncTimer.unref?.();
+        }
         engineClient.start(async task => {
             if (task.task_type === "health_check") {
                 const me = await guild.members.fetchMe();
@@ -1714,7 +1800,8 @@ client.once(Events.ClientReady, async ready => {
                     role: me.roles.highest.name,
                     rolePosition: me.roles.highest.position,
                     permissions: me.permissions.toArray(),
-                    knowledgeEntries: projectKnowledge.length + state.memories.length
+                    knowledgeEntries: projectKnowledge.length + state.memories.length,
+                    memoryStore: memoryStoreStatus
                 };
             }
             if (task.task_type === "knowledge_query") {
@@ -1753,13 +1840,20 @@ client.once(Events.ClientReady, async ready => {
     }
 });
 
-process.once("SIGINT", () => engineClient.stop());
-process.once("SIGTERM", () => engineClient.stop());
+process.once("SIGINT", () => {
+    engineClient.stop();
+    if (memorySyncTimer) clearInterval(memorySyncTimer);
+});
+process.once("SIGTERM", () => {
+    engineClient.stop();
+    if (memorySyncTimer) clearInterval(memorySyncTimer);
+});
 
 client.on(Events.Error, error => console.error("Discord error:", error));
 
 (async () => {
     await loadState();
+    await syncPersistentMemory();
     client.login(TOKEN).catch(error => {
         console.error("Autentificare ETC Architect esuata:", error);
         process.exit(1);
