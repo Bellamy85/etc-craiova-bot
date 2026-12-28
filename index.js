@@ -215,6 +215,9 @@ let statistici = {
 
 let coadaSalvareStatistici = Promise.resolve();
 
+// Previne procesarea simultană a mai multor apăsări pentru același tichet.
+const inchideriTicheteInCurs = new Set();
+
 async function incarcaStatistici() {
     try {
         const continut = await fs.readFile(FISIER_STATISTICI, 'utf8');
@@ -1451,7 +1454,7 @@ async function creeazaTichet(interaction) {
 // ======================================================
 
 async function inchideTichet(interaction) {
-    const canal = interaction.channel;
+    let canal = interaction.channel;
 
     if (!esteTichet(canal)) {
         return raspunsPrivat(
@@ -1464,122 +1467,161 @@ async function inchideTichet(interaction) {
         return raspunsPrivat(interaction, 'Acest tichet este deja închis.');
     }
 
-    const proprietarId = obtineProprietarTichet(canal);
-    const esteProprietar = interaction.user.id === proprietarId;
-    const esteConducere = await poateAdministraTichet(interaction);
-
-    if (!esteProprietar && !esteConducere) {
+    // Blocare imediată, înaintea oricărei operațiuni asincrone.
+    // Împiedică două interacțiuni simultane să incrementeze de două ori contorul.
+    if (inchideriTicheteInCurs.has(canal.id)) {
         return raspunsPrivat(
             interaction,
-            '⛔ Doar proprietarul tichetului sau Fondatorul îl poate închide.'
+            'Închiderea acestui tichet este deja în curs. Așteaptă confirmarea.'
         );
     }
 
-    await interaction.deferReply();
+    const canalId = canal.id;
+    inchideriTicheteInCurs.add(canalId);
 
     try {
-        await canal.permissionOverwrites.edit(proprietarId, {
-            SendMessages: false,
-            ViewChannel: true,
-            ReadMessageHistory: true
-        });
+        // Reîmprospătăm canalul după obținerea blocării, pentru a evita
+        // folosirea unui obiect Discord rămas cu metadate vechi.
+        canal = await interaction.guild.channels.fetch(canalId).catch(() => null);
 
-        const topicNou = adaugaMetadateTopic(canal.topic, {
-            ETC_TICKET_CLOSED: 'true',
-            ETC_TICKET_CLOSED_AT: Date.now(),
-            ETC_TICKET_CLOSED_BY: interaction.user.id
-        });
-
-        // Păstrăm ETC_TICKET_CREATED și toate metadatele existente.
-        await canal.setTopic(topicNou);
-
-        await canal.setName(
-            `inchis-${canal.name.replace(/^tichet-/, '')}`.slice(0, 100)
-        );
-
-        const embed = new EmbedBuilder()
-            .setColor(0xE74C3C)
-            .setTitle('🔒 TICHet ÎNCHIS')
-            .setDescription(
-                'Acest tichet a fost închis.\n\n' +
-                'Conversația rămâne disponibilă pentru consultare de către client și Fondator.\n\n' +
-                'Dacă este nevoie de o nouă solicitare, clientul poate deschide un tichet nou.'
-            )
-            .setTimestamp();
-
-        await interaction.editReply({
-            embeds: [embed]
-        });
-
-        // Butonul de ștergere este disponibil numai Fondatorului.
-        const panelId = canal.topic?.match(/ETC_TICKET_PANEL=(\d+)/)?.[1];
-
-        if (panelId) {
-            try {
-                const mesajPanel = await canal.messages.fetch(panelId);
-
-                const butoane = new ActionRowBuilder().addComponents(
-                    new ButtonBuilder()
-                        .setCustomId('etc_inchide_tichet')
-                        .setLabel('Tichet închis')
-                        .setEmoji('🔒')
-                        .setStyle(ButtonStyle.Secondary)
-                        .setDisabled(true),
-
-                    new ButtonBuilder()
-                        .setCustomId('etc_sterge_tichet')
-                        .setLabel('Șterge tichetul')
-                        .setEmoji('🗑️')
-                        .setStyle(ButtonStyle.Danger)
-                );
-
-                await mesajPanel.edit({
-                    components: [butoane]
-                });
-            } catch (error) {
-                console.error('[EROARE ACTUALIZARE PANOU TICHet]', error);
-            }
+        if (!esteTichet(canal)) {
+            return raspunsPrivat(
+                interaction,
+                'Tichetul nu mai este disponibil sau nu mai este valid.'
+            );
         }
 
-        await modificaStatistica('inchise');
+        if (esteTichetInchis(canal)) {
+            return raspunsPrivat(interaction, 'Acest tichet este deja închis.');
+        }
 
-        await trimiteInCanal(CANAL_TICHETE_INCHISE, {
-            embeds: [
-                new EmbedBuilder()
-                    .setColor(0xE74C3C)
-                    .setTitle('🔒 TICHet ÎNCHIS')
-                    .setDescription(
-                        `Client: <@${proprietarId}>\n` +
-                        `Canal: ${canal.name}\n` +
-                        `ID tichet: ${canal.id}\n` +
-                        `Închis de: ${interaction.user.tag}`
-                    )
-                    .setTimestamp()
-            ],
-            allowedMentions: {
-                users: [proprietarId]
+        const proprietarId = obtineProprietarTichet(canal);
+        const esteProprietar = interaction.user.id === proprietarId;
+        const esteConducere = await poateAdministraTichet(interaction);
+
+        if (!esteProprietar && !esteConducere) {
+            return raspunsPrivat(
+                interaction,
+                '⛔ Doar proprietarul tichetului sau Fondatorul îl poate închide.'
+            );
+        }
+
+        await interaction.deferReply();
+
+        try {
+            await canal.permissionOverwrites.edit(proprietarId, {
+                SendMessages: false,
+                ViewChannel: true,
+                ReadMessageHistory: true
+            });
+
+            const topicNou = adaugaMetadateTopic(canal.topic, {
+                ETC_TICKET_CLOSED: 'true',
+                ETC_TICKET_CLOSED_AT: Date.now(),
+                ETC_TICKET_CLOSED_BY: interaction.user.id
+            });
+
+            // Marcăm tichetul închis înainte de actualizarea statisticii.
+            // La orice apăsare ulterioară, metadatele împiedică o nouă incrementare.
+            await canal.setTopic(topicNou);
+
+            await canal.setName(
+                `inchis-${canal.name.replace(/^tichet-/, '')}`.slice(0, 100)
+            );
+
+            const embed = new EmbedBuilder()
+                .setColor(0xE74C3C)
+                .setTitle('🔒 TICHet ÎNCHIS')
+                .setDescription(
+                    'Acest tichet a fost închis.\n\n' +
+                    'Conversația rămâne disponibilă pentru consultare de către client și Fondator.\n\n' +
+                    'Dacă este nevoie de o nouă solicitare, clientul poate deschide un tichet nou.'
+                )
+                .setTimestamp();
+
+            await interaction.editReply({
+                embeds: [embed]
+            });
+
+            // Butonul de ștergere este disponibil numai Fondatorului.
+            const panelId = canal.topic?.match(/ETC_TICKET_PANEL=(\d+)/)?.[1];
+
+            if (panelId) {
+                try {
+                    const mesajPanel = await canal.messages.fetch(panelId);
+
+                    const butoane = new ActionRowBuilder().addComponents(
+                        new ButtonBuilder()
+                            .setCustomId('etc_inchide_tichet')
+                            .setLabel('Tichet închis')
+                            .setEmoji('🔒')
+                            .setStyle(ButtonStyle.Secondary)
+                            .setDisabled(true),
+
+                        new ButtonBuilder()
+                            .setCustomId('etc_sterge_tichet')
+                            .setLabel('Șterge tichetul')
+                            .setEmoji('🗑️')
+                            .setStyle(ButtonStyle.Danger)
+                    );
+
+                    await mesajPanel.edit({
+                        components: [butoane]
+                    });
+                } catch (error) {
+                    console.error('[EROARE ACTUALIZARE PANOU TICHet]', error);
+                }
             }
-        });
 
-        await jurnalizeazaTichet(
-            '🔒 TICHet ÎNCHIS',
-            `Client ID: ${proprietarId}\nCanal: ${canal.name}\nID canal: ${canal.id}\nÎnchis de: ${interaction.user.tag}`
-        );
+            // Contorul crește numai după ce canalul are metadatele de închidere.
+            await modificaStatistica('inchise');
 
-        await notificaFondator(
-            '🔒 TICHet ÎNCHIS',
-            `Tichetul ${canal.name} a fost închis de ${interaction.user.tag}.`
-        );
+            await trimiteInCanal(CANAL_TICHETE_INCHISE, {
+                embeds: [
+                    new EmbedBuilder()
+                        .setColor(0xE74C3C)
+                        .setTitle('🔒 TICHet ÎNCHIS')
+                        .setDescription(
+                            `Client: <@${proprietarId}>\n` +
+                            `Canal: ${canal.name}\n` +
+                            `ID tichet: ${canal.id}\n` +
+                            `Închis de: ${interaction.user.tag}`
+                        )
+                        .setTimestamp()
+                ],
+                allowedMentions: {
+                    users: [proprietarId]
+                }
+            });
 
-        await actualizeazaMesajStatistici();
+            await jurnalizeazaTichet(
+                '🔒 TICHet ÎNCHIS',
+                `Client ID: ${proprietarId}\nCanal: ${canal.name}\nID canal: ${canal.id}\nÎnchis de: ${interaction.user.tag}`
+            );
 
-        console.log(`[TICHET ÎNCHIS] ${canal.name}`);
+            await notificaFondator(
+                '🔒 TICHet ÎNCHIS',
+                `Tichetul ${canal.name} a fost închis de ${interaction.user.tag}.`
+            );
+
+            await actualizeazaMesajStatistici();
+
+            console.log(`[TICHET ÎNCHIS] ${canal.name}`);
+        } catch (error) {
+            console.error('[EROARE ÎNCHIDERE TICHET]', error);
+
+            await interaction.editReply({
+                content: '❌ Nu am putut închide tichetul.'
+            }).catch(() => {});
+        }
     } catch (error) {
-        console.error('[EROARE ÎNCHIDERE TICHet]', error);
-
-        await interaction.editReply({
-            content: '❌ Nu am putut închide tichetul.'
-        }).catch(() => {});
+        console.error('[EROARE PROCESARE ÎNCHIDERE TICHet]', error);
+        await raspunsPrivat(
+            interaction,
+            '❌ Nu am putut verifica sau închide tichetul. Încearcă din nou.'
+        );
+    } finally {
+        inchideriTicheteInCurs.delete(canalId);
     }
 }
 
