@@ -176,7 +176,7 @@ function addHistory(action, details = {}) {
 async function notifyChannel(content, attachmentText = null, fileName = "etc-architect-raport.txt") {
     const continutRaport = attachmentText === null
         ? String(content)
-        : String(content) + "\\n\\n" + String(attachmentText);
+        : String(content) + "\n\n" + String(attachmentText);
     if (typeof process.send === "function" && process.connected) {
         process.send({
             type: "etc:notification",
@@ -1586,9 +1586,9 @@ async function interactionHandler(interaction) {
                 await notifyChannel("🧠 ETC Architect — memorie permanentă actualizată.\nNotă nouă salvată în memoria locală protejată.");
                 return replyPrivate(interaction, "Am salvat informația în memoria permanentă ETC Architect. Va fi încărcată și folosită în conversațiile viitoare.");
             }
-            const report = "ETC ARCHITECT — MEMORIE PERMANENTĂ\\n\\n" +
-                "Bază de proiect: " + projectKnowledge.length + " înregistrări.\\n" +
-                "Note Fondator: " + state.memories.length + ".\\n\\n" + getKnowledgeContext();
+            const report = "ETC ARCHITECT — MEMORIE PERMANENTĂ\n\n" +
+                "Bază de proiect: " + projectKnowledge.length + " înregistrări.\n" +
+                "Note Fondator: " + state.memories.length + ".\n\n" + getKnowledgeContext();
             return sendText(interaction, report, "etc-architect-memorie.txt");
         }
 
