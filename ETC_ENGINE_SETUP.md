@@ -32,6 +32,6 @@ Nu configura cheia Fondatorului în Architect, Guardian sau ETC Test.
 
 ## Activare
 
-Nu activa integrarea până când PR-ul Hub este revizuit și integrat, migrarea SQL `database/migrations/001_etc_engine.sql` este executată pe PostgreSQL și cheile separate sunt configurate. Toate comunicațiile către Hub trebuie să folosească HTTPS.
+Hub-ul rulează acum migrarea idempotentă `database/migrations/001_etc_engine.sql` la pornire, înainte să accepte trafic. Nu executa manual schema veche și nu rula `database/schema.sql` pentru activarea motorului. Cheile separate trebuie să existe în variabilele private FadeHost, iar `ETC_ENGINE_URL` trebuie să fie adresa HTTPS `https://etc-craiova-hub.fadehost.app/api/engine`.
 
 Acest modul nu acordă permisiuni Discord și nu permite execuție arbitrară de cod. Tipurile de sarcini necunoscute sunt respinse. Testarea live în Discord/FadeHost rămâne obligatorie înainte de lansare.
