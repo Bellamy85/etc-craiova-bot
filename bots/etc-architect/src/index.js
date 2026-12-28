@@ -50,6 +50,8 @@ if (!Number.isFinite(APPROVAL_MS) || APPROVAL_MS < 60000) {
 
 const DATA_DIR = path.join(__dirname, "data");
 const STATE_FILE = path.join(DATA_DIR, "architect-state.json");
+const KNOWLEDGE_FILE = path.join(DATA_DIR, "knowledge-base.json");
+let projectKnowledge = [];
 
 // Canalul privat pentru jurnalul automat ETC Architect.
 const NOTIFICATION_CHANNEL_ID =
@@ -94,6 +96,8 @@ const command = new SlashCommandBuilder()
     .addSubcommand(s => s.setName("aprobare").setDescription("Afiseaza butoanele APROBA si RESPINGE"))
     .addSubcommand(s => s.setName("aplica").setDescription("Executa numai planul aprobat de Fondator"))
     .addSubcommand(s => s.setName("istoric").setDescription("Afiseaza istoricul actiunilor Architect"))
+    .addSubcommand(s => s.setName("memorie").setDescription("Afiseaza sau salveaza memoria permanenta ETC")
+        .addStringOption(o => o.setName("continut").setDescription("Textul care trebuie memorat permanent").setMaxLength(3000).setRequired(false)))
     .addSubcommand(s => s.setName("diagnostic").setDescription("Verifica starea tehnica si permisiunile botului"))
     .addSubcommand(s => s.setName("securitate").setDescription("Executa auditul de securitate si riscurile serverului"))
     .addSubcommand(s => s.setName("membri").setDescription("Inventariaza membrii si rolurile lor"))
@@ -126,7 +130,8 @@ const state = {
     lastPlan: null,
     lastReport: null,
     lastInspectionAt: null,
-    history: []
+    history: [],
+    memories: []
 };
 
 function nowIso() {
@@ -138,6 +143,29 @@ function formatDate(value) {
     const date = new Date(value);
     if (Number.isNaN(date.getTime())) return String(value);
     return date.toLocaleString("ro-RO", { timeZone: "Europe/Berlin" });
+}
+
+function redactSensitiveText(value) {
+    const text = String(value || "").trim();
+    const patterns = [
+        /(?:discord|bot)?_?token\s*[:=]\s*\S+/iu,
+        /(?:api[_ -]?key|secret|password|parola|cheie)\s*[:=]\s*\S+/iu,
+        /Bearer\s+\S+/iu,
+        /-----BEGIN [A-Z ]+PRIVATE KEY-----/u
+    ];
+    return patterns.some(pattern => pattern.test(text)) ? null : text;
+}
+
+function getKnowledgeContext() {
+    const dynamic = state.memories.map(item => ({
+        category: item.category || "nota",
+        title: item.title || "Memorie Fondator",
+        content: item.content
+    }));
+    return [...projectKnowledge, ...dynamic]
+        .map(item => "[" + item.category + "] " + item.title + ": " + item.content)
+        .join("\n")
+        .slice(0, 12000);
 }
 
 function addHistory(action, details = {}) {
@@ -205,6 +233,7 @@ async function loadState() {
         state.lastReport = saved.lastReport || null;
         state.lastInspectionAt = saved.lastInspectionAt || null;
         state.history = Array.isArray(saved.history) ? saved.history.slice(0, 100) : [];
+        state.memories = Array.isArray(saved.memories) ? saved.memories.slice(-500) : [];
 
         if (state.pendingPlan && Date.now() > state.expiresAt) {
             state.pendingPlan = null;
@@ -215,6 +244,16 @@ async function loadState() {
         }
     } catch (error) {
         if (error.code !== "ENOENT") console.error("Nu am putut citi istoricul Architect:", error);
+    }
+    try {
+        const knowledge = JSON.parse(await fs.readFile(KNOWLEDGE_FILE, "utf8"));
+        projectKnowledge = Array.isArray(knowledge.entries) ? knowledge.entries.filter(item =>
+            item && typeof item.title === "string" && typeof item.content === "string"
+        ) : [];
+        console.log("[MEMORIE] Baza ETC încărcată:", projectKnowledge.length, "înregistrări.");
+    } catch (error) {
+        projectKnowledge = [];
+        console.error("[MEMORIE] Nu am putut încărca baza de cunoștințe:", error.message);
     }
 }
 
@@ -1527,6 +1566,31 @@ async function interactionHandler(interaction) {
             return replyPrivate(interaction, "Rolul " + role.name + " a fost atribuit lui " + user.tag + ". Discord a confirmat atribuirea.");
         }
 
+        if (sub === "memorie") {
+            const content = interaction.options.getString("continut");
+            if (content) {
+                const safeContent = redactSensitiveText(content);
+                if (!safeContent) return replyPrivate(interaction, "Memoria a fost respinsă: textul pare să conțină o cheie, parolă sau un token. Nu salva secrete.");
+                state.memories.push({
+                    id: crypto.randomUUID(),
+                    category: "nota_fondator",
+                    title: "Notă ETC",
+                    content: safeContent,
+                    createdAt: nowIso(),
+                    createdBy: interaction.user.id
+                });
+                state.memories = state.memories.slice(-500);
+                addHistory("memorie_adaugata", { characters: safeContent.length });
+                await saveState();
+                await notifyChannel("🧠 ETC Architect — memorie permanentă actualizată.\\nNotă nouă salvată în memoria locală protejată.");
+                return replyPrivate(interaction, "Am salvat informația în memoria permanentă ETC Architect. Va fi încărcată și folosită în conversațiile viitoare.");
+            }
+            const report = "ETC ARCHITECT — MEMORIE PERMANENTĂ\\n\\n" +
+                "Bază de proiect: " + projectKnowledge.length + " înregistrări.\\n" +
+                "Note Fondator: " + state.memories.length + ".\\n\\n" + getKnowledgeContext();
+            return sendText(interaction, report, "etc-architect-memorie.txt");
+        }
+
         if (sub === "istoric") {
             const entries = state.history.slice(0, 25);
             const report = [
@@ -1585,7 +1649,7 @@ async function generateArchitectReply(message) {
             messages: [
                 {
                     role: "system",
-                    content: "Ești ETC Architect, asistentul tehnic al comunității Evermore Tattoo Craiova. Răspunde în limba română, clar, util și politicos. Ajută cu întrebări, explicații și administrarea serverului. Nu pretinde că ai executat acțiuni pe Discord fără confirmare tehnică. Nu dezvălui tokenuri, chei, date private sau conversații din alte canale. Nu executa modificări administrative doar pe baza unui mesaj; cere aprobarea explicită a Fondatorului. Pentru funcțiile administrative folosește comenzile /architect. Nu inventa capabilități."
+                    content: "Ești ETC Architect, asistentul tehnic al comunității Evermore Tattoo Craiova. Răspunde în limba română, clar, util și politicos. Folosește memoria permanentă de proiect de mai jos ca sursă prioritară pentru ierarhie, roluri, canale, ID-uri și reguli ETC. Nu cere Fondatorului să repete informații deja memorate. Nu pretinde că ai executat acțiuni pe Discord fără confirmare tehnică. Nu dezvălui tokenuri, chei, date private sau conversații din alte canale. Nu executa modificări administrative doar pe baza unui mesaj; folosește funcțiile administrative autorizate și protejează acțiunile distructive/ireversibile. Nu inventa capabilități.\\n\\nMEMORIE PERMANENTĂ ETC:\\n" + getKnowledgeContext()
                 },
                 ...history.slice(-6),
                 { role: "user", content: message.content.slice(0, 2000) }
@@ -1638,20 +1702,30 @@ client.once(Events.ClientReady, async ready => {
         });
         const guild = await ready.guilds.fetch(GUILD_ID);
         engineClient.start(async task => {
-            if (task.task_type !== "health_check") {
-                throw new Error("Tip de sarcină Architect necunoscut: " + task.task_type);
+            if (task.task_type === "health_check") {
+                const me = await guild.members.fetchMe();
+                return {
+                    agent: "architect",
+                    online: client.isReady(),
+                    botId: ready.user.id,
+                    guildId: guild.id,
+                    guildName: guild.name,
+                    role: me.roles.highest.name,
+                    rolePosition: me.roles.highest.position,
+                    permissions: me.permissions.toArray(),
+                    knowledgeEntries: projectKnowledge.length + state.memories.length
+                };
             }
-            const me = await guild.members.fetchMe();
-            return {
-                agent: "architect",
-                online: client.isReady(),
-                botId: ready.user.id,
-                guildId: guild.id,
-                guildName: guild.name,
-                role: me.roles.highest.name,
-                rolePosition: me.roles.highest.position,
-                permissions: me.permissions.toArray()
-            };
+            if (task.task_type === "knowledge_query") {
+                const query = String(task.payload?.query || "").toLocaleLowerCase("ro-RO").trim();
+                if (!query) throw new Error("Lipsește termenul de căutare în memoria Architect.");
+                const results = [...projectKnowledge, ...state.memories]
+                    .filter(item => (item.title + " " + item.category + " " + item.content).toLocaleLowerCase("ro-RO").includes(query))
+                    .slice(0, 10)
+                    .map(item => ({ title: item.title, category: item.category, content: item.content }));
+                return { agent: "architect", matches: results.length, results };
+            }
+            throw new Error("Tip de sarcină Architect necunoscut: " + task.task_type);
         });
         console.log("ETC ARCHITECT ONLINE: " + ready.user.tag + " | " + guild.name);
         console.log("Comenzi slash inregistrate: status, ajutor, inspectie, roluri, canale, permisiuni, audit, raport, genereaza, importa, plan, previzualizeaza, aprobare, aplica, istoric, diagnostic, securitate, membri, boti, atribuie-rol.");
