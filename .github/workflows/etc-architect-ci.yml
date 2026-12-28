@@ -1,0 +1,26 @@
+name: ETC Architect CI
+
+on:
+  push:
+    branches:
+      - feature/etc-central-coordination-2026-12-28
+  pull_request:
+    branches:
+      - feature/etc-central-coordination-2026-12-28
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check JavaScript syntax
+        run: |
+          node --check index.js
+          node --check lib/etc-engine-client.js
+          node --check bots/etc-architect/src/index.js
+      - name: Validate permanent ETC knowledge
+        run: |
+          node -e "const k=require('./bots/etc-architect/data/knowledge-base.json'); if(k.schemaVersion!==1 || !Array.isArray(k.entries) || k.entries.length < 10) process.exit(1); console.log('ETC knowledge entries:', k.entries.length)"
