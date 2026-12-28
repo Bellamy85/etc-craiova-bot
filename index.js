@@ -2783,6 +2783,7 @@ client.once(Events.ClientReady, async () => {
 
 let architectProcess = null;
 let architectRestartTimer = null;
+let architectRestartAttempts = 0;
 let architectShuttingDown = false;
 
 function pornesteETCArchitect() {
@@ -2824,6 +2825,8 @@ function pornesteETCArchitect() {
 
     const currentProcess = architectProcess;
     currentProcess.on('message', mesaj => {
+        // Un mesaj IPC confirmă că procesul copil a trecut de pornirea inițială.
+        architectRestartAttempts = 0;
         proceseazaMesajInternBot('architect', mesaj).catch(error =>
             console.error('[CENTRAL HUB] Raport Architect nereușit:', error.message)
         );
@@ -2835,10 +2838,22 @@ function pornesteETCArchitect() {
     currentProcess.on('exit', (code, signal) => {
         if (architectProcess === currentProcess) architectProcess = null;
         console.error(`[ETC ARCHITECT] Proces închis (cod=${code}, semnal=${signal || 'niciunul'}).`);
-        if (architectShuttingDown) return;
+        if (architectShuttingDown || architectRestartTimer) return;
 
-        console.error('[ETC ARCHITECT] Reîncerc pornirea în 15 secunde.');
-        architectRestartTimer = setTimeout(pornesteETCArchitect, 15000);
+        architectRestartAttempts++;
+        const restartDelay = Math.min(
+            5 * 60 * 1000,
+            15000 * (2 ** Math.min(architectRestartAttempts - 1, 4))
+        );
+        console.error(
+            '[ETC ARCHITECT] Reîncerc pornirea în ' +
+            Math.round(restartDelay / 1000) + ' secunde (încercarea ' +
+            architectRestartAttempts + ').'
+        );
+        architectRestartTimer = setTimeout(() => {
+            architectRestartTimer = null;
+            pornesteETCArchitect();
+        }, restartDelay);
         if (typeof architectRestartTimer.unref === 'function') architectRestartTimer.unref();
     });
 }
