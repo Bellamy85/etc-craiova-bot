@@ -295,9 +295,10 @@ async function syncPersistentMemory() {
             }
         }
 
+        const remoteIds = new Set(remoteEntries.map(remote => String(remote.id)));
         let uploaded = 0;
         for (const item of state.memories) {
-            if (remoteEntries.some(remote => String(remote.id) === String(item.id))) continue;
+            if (remoteIds.has(String(item.id))) continue;
             await engineClient.saveMemory({
                 id: item.id,
                 category: item.category || "nota_fondator",
