@@ -2956,7 +2956,7 @@ client.login(process.env.DISCORD_TOKEN)
     .then(() => {
         console.log('[GAZDUIRE COMUNĂ] ETC Craiova este conectat; verific pornirea celorlalți boți configurați.');
         engineClient.start(async task => {
-            if (task.task_type === 'health_check') return { agent: 'craiova', online: client.isReady(), botId: client.user.id, guildId: GUILD_ID };
+            if (task.task_type === 'health_check') return { agent: 'craiova', online: client.isReady(), botId: client.user?.id || null, guildId: GUILD_ID };
             throw new Error('Tip de sarcină ETC Craiova necunoscut: ' + task.task_type);
         });
         pornesteETCArchitect();
