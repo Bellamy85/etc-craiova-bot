@@ -208,6 +208,7 @@ let statistici = {
     create: 0,
     inchise: 0,
     sterse: 0,
+    inchiseTicketIds: [],
     actualizat: null,
     mesajIstoricId: null,
     mesajIstoricPrivatId: null
@@ -225,7 +226,10 @@ async function incarcaStatistici() {
 
         statistici = {
             ...statistici,
-            ...date
+            ...date,
+            inchiseTicketIds: Array.isArray(date.inchiseTicketIds)
+                ? date.inchiseTicketIds
+                : []
         };
 
         console.log('[STATISTICI] Datele persistente au fost încărcate.');
@@ -254,12 +258,27 @@ function salveazaStatistici() {
     return coadaSalvareStatistici;
 }
 
-async function modificaStatistica(camp) {
-    if (!Object.prototype.hasOwnProperty.call(statistici, camp)) return;
+async function modificaStatistica(camp, identificatorUnic = null) {
+    if (!Object.prototype.hasOwnProperty.call(statistici, camp)) return false;
+
+    // Pentru închideri, păstrăm ID-ul tichetului în fișierul persistent.
+    // Astfel, același tichet nu poate fi numărat din nou după repornirea botului.
+    if (camp === 'inchise' && identificatorUnic) {
+        if (!Array.isArray(statistici.inchiseTicketIds)) {
+            statistici.inchiseTicketIds = [];
+        }
+
+        if (statistici.inchiseTicketIds.includes(identificatorUnic)) {
+            return false;
+        }
+
+        statistici.inchiseTicketIds.push(identificatorUnic);
+    }
 
     statistici[camp] = Number(statistici[camp] || 0) + 1;
     await salveazaStatistici();
     await actualizeazaMesajStatistici();
+    return true;
 }
 
 // ======================================================
@@ -1521,9 +1540,10 @@ async function inchideTichet(interaction) {
                 ETC_TICKET_CLOSED_BY: interaction.user.id
             });
 
-            // Marcăm tichetul închis înainte de actualizarea statisticii.
-            // La orice apăsare ulterioară, metadatele împiedică o nouă incrementare.
+            // Marcăm tichetul închis și înregistrăm ID-ul unic în statisticile persistente.
+            // Contorul nu va crește din nou pentru același ID, nici după restart.
             await canal.setTopic(topicNou);
+            await modificaStatistica('inchise', canal.id);
 
             await canal.setName(
                 `inchis-${canal.name.replace(/^tichet-/, '')}`.slice(0, 100)
@@ -1573,9 +1593,6 @@ async function inchideTichet(interaction) {
                 }
             }
 
-            // Contorul crește numai după ce canalul are metadatele de închidere.
-            await modificaStatistica('inchise');
-
             await trimiteInCanal(CANAL_TICHETE_INCHISE, {
                 embeds: [
                     new EmbedBuilder()
@@ -1603,8 +1620,6 @@ async function inchideTichet(interaction) {
                 '🔒 TICHet ÎNCHIS',
                 `Tichetul ${canal.name} a fost închis de ${interaction.user.tag}.`
             );
-
-            await actualizeazaMesajStatistici();
 
             console.log(`[TICHET ÎNCHIS] ${canal.name}`);
         } catch (error) {
