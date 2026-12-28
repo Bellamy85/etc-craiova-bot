@@ -905,6 +905,7 @@ async function showHelp(interaction) {
         "/architect boti — inventariaza toti botii, inclusiv offline (necesita Server Members Intent).",
         "/architect atribuie-rol — atribuie numai roluri obisnuite de membru/client, la cererea Fondatorului.",
         "",
+        "/architect memorie — afiseaza memoria permanenta; adauga text pentru a salva o nota ETC.",
         "PROTECTII: numai Fondatorul; fara Administrator; fara stergeri; rolurile privilegiate si cele ale botilor sunt protejate; modificarile structurale folosesc plan, previzualizare si aprobare.",
         "NOTA: pentru inventarul complet activeaza ARCHITECT_ENABLE_GUILD_MEMBERS_INTENT=true si Server Members Intent in Developer Portal."
     ].join("\n");
@@ -1582,7 +1583,7 @@ async function interactionHandler(interaction) {
                 state.memories = state.memories.slice(-500);
                 addHistory("memorie_adaugata", { characters: safeContent.length });
                 await saveState();
-                await notifyChannel("🧠 ETC Architect — memorie permanentă actualizată.\\nNotă nouă salvată în memoria locală protejată.");
+                await notifyChannel("🧠 ETC Architect — memorie permanentă actualizată.\nNotă nouă salvată în memoria locală protejată.");
                 return replyPrivate(interaction, "Am salvat informația în memoria permanentă ETC Architect. Va fi încărcată și folosită în conversațiile viitoare.");
             }
             const report = "ETC ARCHITECT — MEMORIE PERMANENTĂ\\n\\n" +
@@ -1728,7 +1729,7 @@ client.once(Events.ClientReady, async ready => {
             throw new Error("Tip de sarcină Architect necunoscut: " + task.task_type);
         });
         console.log("ETC ARCHITECT ONLINE: " + ready.user.tag + " | " + guild.name);
-        console.log("Comenzi slash inregistrate: status, ajutor, inspectie, roluri, canale, permisiuni, audit, raport, genereaza, importa, plan, previzualizeaza, aprobare, aplica, istoric, diagnostic, securitate, membri, boti, atribuie-rol.");
+        console.log("Comenzi slash inregistrate: status, ajutor, inspectie, roluri, canale, permisiuni, audit, raport, genereaza, importa, plan, previzualizeaza, aprobare, aplica, istoric, memorie, diagnostic, securitate, membri, boti, atribuie-rol.");
         console.log("Executie numai dupa aprobarea explicita a Fondatorului.");
 
         await notifyChannel(
