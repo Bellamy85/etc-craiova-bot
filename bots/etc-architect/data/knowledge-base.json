@@ -80,6 +80,27 @@
       "title": "Ordinea de lucru",
       "content": "Prioritatea de integrare: ETC Craiova, ETC Architect, ETC Guardian, ETC Test, apoi ceilalți boți. Mai întâi verifică infrastructura și permisiunile, apoi configurarea serverului, apoi testarea independentă. Păstrează rapoarte, erori, decizii, rezultate și pașii de revenire. Nu cere Fondatorului să repete informații deja memorate.",
       "protected": true
+    },
+    {
+      "id": "architect-memory",
+      "category": "capabilitati",
+      "title": "Memoria permanentă Architect",
+      "content": "Baza de cunoștințe inițială se află în bots/etc-architect/data/knowledge-base.json. La pornire este încărcată în memoria activă. Notele adăugate explicit de Fondator prin /architect memorie continut sunt salvate în bots/etc-architect/src/data/architect-state.json, limitate la ultimele 500 și reîncărcate la restart. Comanda /architect memorie fără text exportă memoria; /architect memorie cu text adaugă o notă. Memoria este folosită ca context pentru asistentul conversațional și poate fi căutată prin sarcina ETC Engine knowledge_query. Nu se salvează secrete.",
+      "protected": true
+    },
+    {
+      "id": "deployment-status",
+      "category": "stare_proiect",
+      "title": "Starea integrării la 28 decembrie 2026",
+      "content": "Hub repo Bellamy85/etc-craiova-hub main include migrarea automată pentru tabelele ETC Engine, însă runtime FadeHost nu a fost verificat din acest mediu. ETC Craiova repo folosește ramura feature/etc-central-coordination-2026-12-28 pentru integrarea centrală; main este divergent și nu trebuie suprascris. ETC Test main a primit agent ETC Engine și verificările automate GitHub Actions au trecut pentru commit b897c2f04b72658615f719528fb95514fbf6215f. ETC Architect are acum health_check și knowledge_query prin motor, dar nu are încă procesatori pentru sarcini de administrare completă. Nu declara deploy sau conectare live până nu există heartbeat și verificare în FadeHost.",
+      "protected": true
+    },
+    {
+      "id": "deployment-branches",
+      "category": "infrastructura",
+      "title": "Ramuri și modificări recente",
+      "content": "ETC Craiova branch feature/etc-central-coordination-2026-12-28 include generatorul de configurare Architect, diagnostic sigur pentru cheile motorului și suportul pentru memoria permanentă. Commit-uri relevante: ff2151512453217a9d9a5abdf05341adf336b1b6, aa9965a68e1d75061c3cd9672b76073421f559ba, 08913cd023656441c1ca4423b4aae17dcc225002, f4d72a150741b7379e986fc082eb1bd2c612a27b, b9e723848ccff111bfdc921ecaa58f199de733b6, 0c6c0cbec142ea8b14573944a6ec1f013f1ec237, 2b1f3e5c9ae9e8ec23bf5d20663fd9bd0c3a2f48, 3d59e83218d3be9ff83a698d2101e0f6f0244c98. Nu presupune că FadeHost deployează această ramură automat.",
+      "protected": true
     }
   ]
 }
