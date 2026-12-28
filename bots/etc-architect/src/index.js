@@ -50,7 +50,7 @@ if (!Number.isFinite(APPROVAL_MS) || APPROVAL_MS < 60000) {
 
 const DATA_DIR = path.join(__dirname, "data");
 const STATE_FILE = path.join(DATA_DIR, "architect-state.json");
-const KNOWLEDGE_FILE = path.join(DATA_DIR, "knowledge-base.json");
+const KNOWLEDGE_FILE = path.join(__dirname, "..", "data", "knowledge-base.json");
 let projectKnowledge = [];
 
 // Canalul privat pentru jurnalul automat ETC Architect.
