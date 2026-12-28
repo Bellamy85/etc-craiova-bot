@@ -39,8 +39,12 @@ Acest modul nu acordă permisiuni Discord și nu permite execuție arbitrară de
 
 ## Memoria permanentă ETC Architect
 
-- Baza inițială de cunoștințe: `bots/etc-architect/data/knowledge-base.json`.
-- Notele Fondatorului se salvează în fișierul runtime `bots/etc-architect/src/data/architect-state.json` și sunt reîncărcate la restart.
-- În Discord: `/architect memorie` afișează/exportă memoria; `/architect memorie continut:<text>` salvează o notă.
+- Baza inițială de cunoștințe versionată: `bots/etc-architect/data/knowledge-base.json`.
+- Notele Fondatorului sunt salvate în PostgreSQL Hub, în tabela append-only `etc_architect_memory`, prin rutele autentificate `GET/POST /api/engine/memory`.
+- Migrarea `database/migrations/002_etc_architect_memory.sql` este aplicată automat la pornirea Hub-ului, după schema motorului ETC.
+- `ETC_ENGINE_ARCHITECT_KEY` autentifică accesul la memoria Architect; ceilalți agenți nu pot citi sau modifica această bază.
+- Copia locală `bots/etc-architect/src/data/architect-state.json` este păstrată pentru recuperare și sincronizare automată la pornire, la reconectare și periodic la 5 minute.
+- În Discord: `/architect memorie` afișează/exportă memoria; `/architect memorie continut:<text>` salvează o notă în Hub și în copia locală.
+- Dacă Hub nu este disponibil, nota este păstrată local, marcată ca nesincronizată și reîncercată automat. Comanda nu pretinde că nota a ajuns în PostgreSQL până când Hub nu confirmă.
 - Memoria este injectată în contextul asistentului Architect și este disponibilă pentru căutare prin sarcina motorului `knowledge_query`.
-- Nu salva tokenuri, chei API, parole sau alte secrete. Memoria locală nu este o confirmare că versiunea a fost deja publicată în FadeHost.
+- Nu salva tokenuri, chei API, parole sau alte secrete. Publicarea în GitHub nu înseamnă automat că versiunea rulează deja în FadeHost; restartul și testul live rămân obligatorii.
