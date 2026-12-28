@@ -10,7 +10,7 @@ Configurează în serviciul principal ETC Craiova:
 - `ETC_ENGINE_CRAIOVA_KEY`
 - `ETC_ENGINE_ARCHITECT_KEY`
 - `ETC_ENGINE_GUARDIAN_KEY`
-- `ETC_ENGINE_FOUNDER_KEY`
+- `ETC_ENGINE_FOUNDER_KEY` (rezervată fluxurilor distincte Fondator; nu este folosită pentru aprobările sarcinilor agenților)
 
 Procesul principal transmite către Architect numai cheia Architect și către Guardian numai cheia Guardian. Cheia Fondatorului rămâne exclusiv în procesul principal.
 
@@ -28,7 +28,7 @@ Nu configura cheia Fondatorului în Architect, Guardian sau ETC Test.
 În Discord, ETC Craiova oferă comenzile Fondatorului:
 - `/engine status` — solicită verificarea celor trei agenți specializați.
 - `/engine teste` — solicită suita ETC Test.
-- `/engine aproba id:` și `/engine respinge id:` — decid asupra sarcinilor cu risc ridicat.
+- `/engine aproba id:` și `/engine respinge id:` — comenzile sunt declanșate de Fondator, iar decizia API este autentificată și înregistrată ca ETC Craiova.
 
 ## Activare
 
@@ -42,7 +42,7 @@ Acest modul nu acordă permisiuni Discord și nu permite execuție arbitrară de
 - Baza inițială de cunoștințe versionată: `bots/etc-architect/data/knowledge-base.json`.
 - Notele Fondatorului sunt salvate în PostgreSQL Hub, în tabela append-only `etc_architect_memory`, prin rutele autentificate `GET/POST /api/engine/memory`.
 - Migrarea `database/migrations/002_etc_architect_memory.sql` este aplicată automat la pornirea Hub-ului, după schema motorului ETC.
-- `ETC_ENGINE_ARCHITECT_KEY` autentifică accesul la memoria Architect; ceilalți agenți nu pot citi sau modifica această bază.
+- `ETC_ENGINE_ARCHITECT_KEY` autentifică agentul Architect. Memoria comună este disponibilă controlat celor patru agenți principali prin cheile lor individuale.
 - Copia locală `bots/etc-architect/src/data/architect-state.json` este păstrată pentru recuperare și sincronizare automată la pornire, la reconectare și periodic la 5 minute.
 - În Discord: `/architect memorie` afișează/exportă memoria; `/architect memorie continut:<text>` salvează o notă în Hub și în copia locală.
 - Dacă Hub nu este disponibil, nota este păstrată local, marcată ca nesincronizată și reîncercată automat. Comanda nu pretinde că nota a ajuns în PostgreSQL până când Hub nu confirmă.
