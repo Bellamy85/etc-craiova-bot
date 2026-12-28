@@ -933,29 +933,31 @@ async function generatePlanWithAI(guild) {
         "ETC Security este responsabil de acordarea rolului Membru Verificat dupa verificare. Canalul de verificare existent trebuie pastrat.",
         "Canalele de securitate: canal comun alerte-securitate, canal ETC Guardian, canal ETC Security. Nu crea duplicate daca exista deja.",
         "Sistemele existente de programari, tichete, suport si meniuri trebuie pastrate; nu le recrea daca exista.",
-        "CERINTA: reorganizeaza vizual rolurile EXISTENTE, fara sa creezi roluri, categorii sau canale.",
-        "Scop: grupuri distincte in lista de membri Discord pentru gradele existente, staff, membri/playeri, clienti si rolurile botilor deja atribuite.",
-        "Pastreaza identitatea premium: negru/auriu/alb; Fondator albastru; verificat verde. Nu schimba culorile rolurilor protejate.",
-        "Nu schimba numele, permisiunile, mentionabilitatea sau pozitia niciunui rol. Singurele campuri permise sunt hoist:true si color pentru rolurile eligibile.",
-        "Nu atinge rolurile cu ID-urile 1583136575179460638, 1583355483958288488, 1583790789052338218, 1584754069921079338 sau 1585281467884507300.",
-        "Nu atinge roluri managed, roluri ne-editabile, roluri aflate la acelasi nivel sau deasupra rolului Architect si roluri cu nume duplicate.",
-        "Nu modifica permisiuni, overwrite-uri, categorii, canale, sisteme de programari, tichete, verificare sau acces privat.",
+        "CERINTA: configureaza structura operationala ETC folosind numai resursele care lipsesc din inventarul real.",
+        "Pastreaza toate rolurile, categoriile, canalele, programarile, tichetele, meniurile si verificarile existente.",
+        "Nu crea roluri noi si nu modifica niciun rol. Nu schimba permisiunile globale ale serverului.",
+        "Identifica numai categoriile si canalele ETC strict necesare care lipsesc. Include canale in categoriile existente cand este cazul.",
+        "Pastreaza CENTRU-BOT-ETC privat: acces doar Fondator si botii ETC autorizati; niciun client/membru nu primeste acces.",
+        "Notificarile interne ale sistemului merg in canalul Notificari existent, nu in Jurnal si nu in canale publice.",
+        "Pastreaza separat meniul public si programarile publice; nu le muta in categoria privata a botilor.",
+        "Nu atinge rolurile protejate cu ID-urile 1583136575179460638, 1583355483958288488, 1583790789052338218, 1584754069921079338 sau 1585281467884507300.",
+        "Nu crea canale publice noi. Orice canal operational nou trebuie sa fie privat si justificat de functiile ETC.",
+        "Nu modifica overwrite-urile existente si nu modifica nicio resursa existenta; doar adauga resurse lipsa cu permisiuni explicite restrictive.",
         "Nu acorda si nu retrage roluri membrilor. Nu bana, nu da kick si nu sterge nimic."
     ].join("\n");
 
     const prompt = [
         "Genereaza un plan JSON pentru ETC Architect, pe baza blueprint-ului si inventarului REAL de mai jos.",
         "Raspunde exclusiv cu un obiect JSON valid, fara markdown si fara explicatii.",
-        "Schema obligatorie: {version:1, updateExisting:true, roles:[], categories:[], channels:[]}.",
-        "Returneaza EXCLUSIV roluri deja existente, cu numele exact din inventar. Fiecare rol trebuie sa aiba hoist:true.",
-        "categories si channels trebuie sa fie liste goale. Nu crea si nu actualiza categorii sau canale.",
-        "Nu include ID-uri inventate. Nu modifica numele, permisiunile, mentionable sau pozitia rolurilor.",
-        "Campurile permise pentru fiecare rol sunt name, hoist:true si optional color HEX.",
-        "Alege numai roluri cu nume unice, editable:true, managed:false si pozitie sub rolul Architect.",
-        "Exclude toate rolurile protejate enumerate in blueprint. Exclude @everyone si orice rol de integrare.",
-        "Pastreaza culorile premium existente unde sunt deja potrivite; Fondator ramane albastru, Membru Verificat verde, iar rolurile operationale pot folosi auriu/alb/negru.",
-        "Nu include roluri care nu au membri sau a caror categorie nu poate fi dedusa clar din nume.",
-        "Daca nu exista roluri eligibile, returneaza liste goale. Nu inventa si nu duplica roluri.",
+        "Schema obligatorie: {version:1, updateExisting:false, roles:[], categories:[], channels:[]}.",
+        "roles trebuie sa fie lista goala: nu crea si nu modifica roluri.",
+        "Returneaza numai categorii si canale care lipsesc. Verifica numele exact si tipul in inventar pentru a evita duplicatele.",
+        "Pentru canalele noi foloseste category cu numele exact sau ID-ul categoriei existente ori incluse in plan.",
+        "Fiecare categorie/canal nou trebuie sa aiba overwrites explicite: @everyone DENY ViewChannel si acces ALLOW numai rolurilor ETC autorizate care exista in inventar.",
+        "Nu inventa ID-uri sau nume de roluri. Nu acorda acces general membrilor, clientilor sau artistilor la categoria privata a botilor.",
+        "Nu include canale publice. Nu modifica nicio categorie sau canal existenta; updateExisting trebuie sa ramana false.",
+        "Nu crea resurse deja prezente. Daca nu lipseste nimic, returneaza liste goale.",
+        "Limita: maximum 150 elemente. Nu sterge, nu redenumi, nu muta si nu modifica resurse existente.",
         "Blueprint ETC:\n" + blueprint,
         "INVENTAR REAL DISCORD:\n" + JSON.stringify({
             server: { id: guild.id, name: guild.name },
@@ -1006,10 +1008,8 @@ async function generatePlanWithAI(guild) {
     catch { throw new Error("AI-ul nu a returnat JSON valid. Nu s-a creat niciun plan."); }
 
     const data = validatePlan(parsed);
-    if (!data.updateExisting) throw new Error("Protectie: planul trebuie sa actualizeze numai rolurile existente.");
-    if (data.categories.length || data.channels.length) {
-        throw new Error("Protectie: reorganizarea premium nu poate modifica categorii sau canale.");
-    }
+    if (data.updateExisting) throw new Error("Protectie: generatorul de configurare poate adauga numai resurse lipsa; updateExisting trebuie sa fie false.");
+    if (data.roles.length) throw new Error("Protectie: generatorul de configurare nu poate crea sau modifica roluri.");
     const protectedRoleIds = new Set([
         "1583136575179460638", "1583355483958288488", "1583790789052338218",
         "1584754069921079338", "1585281467884507300"
