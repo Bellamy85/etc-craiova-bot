@@ -138,6 +138,27 @@ function nowIso() {
     return new Date().toISOString();
 }
 
+async function retryUntilAvailable(operation, label) {
+    let attempt = 0;
+    while (true) {
+        try {
+            const result = await operation();
+            if (attempt > 0) {
+                console.log("[RECUPERARE] " + label + " a reușit după " + attempt + " reîncercări.");
+            }
+            return result;
+        } catch (error) {
+            attempt++;
+            const delay = Math.min(5 * 60 * 1000, 5000 * (2 ** Math.min(attempt - 1, 6)));
+            console.error(
+                "[RECUPERARE] " + label + " nu este disponibil (încercarea " + attempt +
+                "). Reîncerc în " + Math.round(delay / 1000) + " secunde. Motiv: " + error.message
+            );
+            await new Promise(resolve => setTimeout(resolve, delay));
+        }
+    }
+}
+
 function formatDate(value) {
     if (!value) return "necunoscut";
     const date = new Date(value);
@@ -1776,10 +1797,16 @@ client.on(Events.MessageCreate, async message => {
 client.once(Events.ClientReady, async ready => {
     try {
         const rest = new REST({ version: "10" }).setToken(TOKEN);
-        await rest.put(Routes.applicationGuildCommands(CLIENT_ID, GUILD_ID), {
-            body: [command.toJSON()]
-        });
-        const guild = await ready.guilds.fetch(GUILD_ID);
+        await retryUntilAvailable(
+            () => rest.put(Routes.applicationGuildCommands(CLIENT_ID, GUILD_ID), {
+                body: [command.toJSON()]
+            }),
+            "înregistrarea comenzilor Discord"
+        );
+        const guild = await retryUntilAvailable(
+            () => ready.guilds.fetch(GUILD_ID),
+            "conectarea la serverul ETC"
+        );
         await syncPersistentMemory();
         if (!memorySyncTimer) {
             memorySyncTimer = setInterval(() => {
