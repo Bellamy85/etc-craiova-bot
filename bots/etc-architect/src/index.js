@@ -628,6 +628,41 @@ async function generatePlanWithAI(task) {
     catch { throw new Error("Planul JSON generat de AI nu poate fi citit."); }
 }
 
+async function reviewBuilderAnalysis(event) {
+    if (!GROQ_API_KEY) {
+        return { status: "ai_unavailable", review: "Architect nu are GROQ_API_KEY disponibil pentru revizuirea analizei Builder." };
+    }
+    const analysis = String(event.payload?.analysis || event.payload?.message || "").slice(0, 1300);
+    const task = String(event.payload?.task || "").slice(0, 500);
+    const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+        method: "POST",
+        headers: {
+            "Authorization": "Bearer " + GROQ_API_KEY,
+            "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+            model: GROQ_MODEL,
+            temperature: 0.2,
+            max_tokens: 500,
+            messages: [
+                {
+                    role: "system",
+                    content: "Esti ETC Architect, coordonatorul tehnic. Revizuieste analiza trimisa de ETC Builder. Identifica daca planul este coerent, ce lipseste, riscurile si urmatorul pas sigur. Nu pretinde ca ai executat actiuni. Raspunde in romana, concis."
+                },
+                { role: "user", content: "Cerinta initiala: " + task + "\n\nAnaliza Builder:\n" + analysis }
+            ]
+        })
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+        return { status: "review_failed", review: data?.error?.message || "Revizuirea AI a esuat cu HTTP " + response.status };
+    }
+    return {
+        status: "review_ready",
+        review: String(data.choices?.[0]?.message?.content || "Architect nu a returnat o revizuire.").slice(0, 1100)
+    };
+}
+
 async function generateArchitectReply(message) {
     if (!GROQ_API_KEY) {
         return "Am primit mesajul. Asistentul AI nu este configurat încă: lipsește variabila GROQ_API_KEY în mediul ETC Architect.";
@@ -691,6 +726,14 @@ client.on(Events.MessageCreate, async message => {
             if (!event || event.version !== 1 || event.from !== "builder" || event.to !== "architect") return;
             if (!["task_received", "task_analysis", "task_error"].includes(event.type)) return;
             console.log("[ETC BUS] Raspuns Builder primit:", event.type, event.correlationId || event.id);
+            if (event.type === "task_analysis") {
+                const review = await reviewBuilderAnalysis(event);
+                await publishArchitectEvent("builder_review", {
+                    taskCorrelationId: event.correlationId || event.id,
+                    status: review.status,
+                    review: review.review
+                });
+            }
             return;
         }
 
