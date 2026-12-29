@@ -90,7 +90,7 @@ const command = new SlashCommandBuilder()
     .addSubcommand(s => s.setName("genereaza").setDescription("Genereaza cu AI un plan JSON pe baza serverului real"))
     .addSubcommand(s => s.setName("plan").setDescription("Afiseaza planul de configurare importat"))
     .addSubcommand(s => s.setName("previzualizeaza").setDescription("Arata planul fara sa modifice serverul"))
-    .addSubcommand(s => s.setName("aprobare").setDescription("Afiseaza butoanele APROBA si RESPINGE"))
+    .addSubcommand(s => s.setName("aprobare").setDescription("Afiseaza butoanele de aprobare si aplicare a planului"))
     .addSubcommand(s => s.setName("aplica").setDescription("Executa numai planul aprobat de Fondator"))
     .addSubcommand(s => s.setName("istoric").setDescription("Afiseaza istoricul actiunilor Architect"))
     .addSubcommand(s => s.setName("diagnostic").setDescription("Verifica starea tehnica si permisiunile botului"))
@@ -560,6 +560,7 @@ function validatePlan(input) {
         if (!category || typeof category.name !== "string" || !category.name.trim() || category.name.length > 100) {
             throw new Error("Nume invalid la categories[" + i + "].");
         }
+        if (category.id !== undefined && (typeof category.id !== "string" || !/^\d{17,20}$/.test(category.id))) throw new Error("ID invalid la categories[" + i + "].");
         category.overwrites = validateOverwrites(category.overwrites, "categories[" + i + "].overwrites");
     }
     for (const [i, channel] of result.channels.entries()) {
@@ -568,6 +569,7 @@ function validatePlan(input) {
         }
         channel.type = channel.type || "text";
         if (!CHANNEL_TYPES[channel.type]) throw new Error("Tip invalid pentru canalul " + channel.name + ".");
+        if (channel.id !== undefined && (typeof channel.id !== "string" || !/^\d{17,20}$/.test(channel.id))) throw new Error("ID invalid la channels[" + i + "].");
         channel.overwrites = validateOverwrites(channel.overwrites, "channels[" + i + "].overwrites");
         if (channel.category !== undefined && typeof channel.category !== "string") {
             throw new Error("Categoria canalului " + channel.name + " trebuie sa fie nume sau ID.");
@@ -587,16 +589,30 @@ function colorValue(color) {
 }
 
 function planSummary(data) {
+    const overwriteSummary = item => (item.overwrites || []).map(rule =>
+        "    • " + (rule.target.name || rule.target.id) +
+        " | ALLOW: " + (rule.allow.join(", ") || "—") +
+        " | DENY: " + (rule.deny.join(", ") || "—")
+    ).join("\n");
+    const categoryLines = data.categories.map(item =>
+        "- " + item.name + " [" + (item.id || "fara ID") + "]" +
+        (overwriteSummary(item) ? "\n" + overwriteSummary(item) : "")
+    );
+    const channelLines = data.channels.map(item =>
+        "- #" + item.name + " [" + (item.id || "fara ID") + "]" +
+        (item.category ? " → categoria " + item.category : "") +
+        (overwriteSummary(item) ? "\n" + overwriteSummary(item) : "")
+    );
     return [
         "PLAN ETC ARCHITECT",
         "Roluri: " + data.roles.length,
-        "Categorii: " + data.categories.length,
-        "Canale: " + data.channels.length,
+        "Categorii actualizate: " + data.categories.length,
+        "Canale actualizate/mutate: " + data.channels.length,
         "Actualizeaza elementele existente: " + (data.updateExisting ? "DA" : "NU"),
-        "Stergerea elementelor existente: NU este permisa.",
+        "Creare resurse noi: NU | Stergere resurse: NU",
         data.roles.length ? "\nRoluri: " + data.roles.map(x => x.name).join(", ") : "",
-        data.categories.length ? "\nCategorii: " + data.categories.map(x => x.name).join(", ") : "",
-        data.channels.length ? "\nCanale: " + data.channels.map(x => x.name).join(", ") : ""
+        categoryLines.length ? "\nCATEGORII SI REGULI:\n" + categoryLines.join("\n") : "",
+        channelLines.length ? "\nCANALE, DESTINATII SI REGULI:\n" + channelLines.join("\n") : ""
     ].filter(Boolean).join("\n");
 }
 
@@ -643,8 +659,11 @@ async function preflightPlan(guild, data) {
     const plannedCategoryNames = new Set(data.categories.map(item => item.name));
 
     for (const item of data.roles) {
-        const existing = roles.find(role => role.name === item.name);
-        if (existing && data.updateExisting && !existing.editable) {
+        const matches = roles.filter(role => role.name === item.name);
+        if (matches.length !== 1) {
+            throw new Error("Protectie: rolul trebuie sa existe o singura data; nu se creeaza roluri noi: " + item.name);
+        }
+        if (!matches[0].editable) {
             throw new Error("Preverificare esuata: rolul \"" + item.name + "\" nu poate fi administrat de bot. Verifica ierarhia.");
         }
     }
@@ -658,17 +677,28 @@ async function preflightPlan(guild, data) {
         }
     }
 
+    const protectedCategoryIds = new Set(["1584284278139650068"]);
+    const protectedChannelIds = new Set([
+        "1583367526870679554", "1584065489066262548", "1583835709905567824"
+    ]);
+
     for (const item of data.categories) {
-        const existing = channels.find(c => c.type === ChannelType.GuildCategory && c.name === item.name);
-        if (existing && data.updateExisting && !existing.manageable) {
-            throw new Error("Preverificare esuata: categoria \"" + item.name + "\" nu poate fi administrata de bot.");
-        }
+        if (!item.id) throw new Error("Protectie: fiecare categorie trebuie identificata prin ID; nu se creeaza categorii noi.");
+        const existing = channels.find(c => c.type === ChannelType.GuildCategory && c.id === item.id);
+        if (!existing || existing.name !== item.name) throw new Error("Protectie: categoria nu corespunde inventarului real: " + item.name);
+        if (protectedCategoryIds.has(existing.id)) throw new Error("Protectie: CENTRU-BOT-ETC este exclus din executie.");
+        if (!existing.manageable) throw new Error("Preverificare esuata: categoria \"" + item.name + "\" nu poate fi administrata de bot.");
         checkOverwriteTargets(item.overwrites, "categoria " + item.name);
     }
 
     for (const item of data.channels) {
-        const existing = channels.find(c => c.name === item.name && c.type === CHANNEL_TYPES[item.type]);
-        if (existing && data.updateExisting && !existing.manageable) {
+        if (!item.id) throw new Error("Protectie: fiecare canal trebuie identificat prin ID; nu se creeaza canale noi.");
+        const existing = channels.find(c => c.type === CHANNEL_TYPES[item.type] && c.id === item.id);
+        if (!existing || existing.name !== item.name) throw new Error("Protectie: canalul nu corespunde inventarului real: " + item.name);
+        if (protectedChannelIds.has(existing.id) || protectedCategoryIds.has(existing.parentId)) {
+            throw new Error("Protectie: canal public, programari sau CENTRU-BOT-ETC exclus din executie: " + item.name);
+        }
+        if (!existing.manageable) {
             throw new Error("Preverificare esuata: canalul \"" + item.name + "\" nu poate fi administrat de bot.");
         }
         if (item.category && !plannedCategoryNames.has(item.category)) {
@@ -676,6 +706,29 @@ async function preflightPlan(guild, data) {
                 guild.channels.cache.find(c => c.type === ChannelType.GuildCategory && c.name === item.category);
             if (!parent || parent.type !== ChannelType.GuildCategory) {
                 throw new Error("Preverificare esuata: categoria \"" + item.category + "\" nu exista.");
+            }
+            if (protectedCategoryIds.has(parent.id)) {
+                throw new Error("Protectie: canalele nu pot fi mutate in CENTRU-BOT-ETC.");
+            }
+        }
+        for (const overwrite of item.overwrites || []) {
+            if (overwrite.target.type === "member") {
+                throw new Error("Protectie: overwrite-urile pentru membri individuali nu sunt permise in planurile executabile.");
+            }
+            const protectedRoleIds = new Set([
+                "1583136575179460638", "1583355483958288488", "1583790789052338218",
+                "1584754069921079338", "1585281467884507300"
+            ]);
+            if (overwrite.target.type === "role" && protectedRoleIds.has(overwrite.target.id) && overwrite.deny.length) {
+                throw new Error("Protectie: planul nu poate refuza permisiuni rolurilor de conducere ETC.");
+            }
+            const safePermissions = new Set([
+                "ViewChannel", "SendMessages", "ReadMessageHistory", "EmbedLinks",
+                "AttachFiles", "AddReactions", "Connect", "Speak", "UseApplicationCommands"
+            ]);
+            const unsafe = overwrite.allow.filter(permission => !safePermissions.has(permission));
+            if (unsafe.length) {
+                throw new Error("Protectie: permisiuni nesigure in overwrite: " + unsafe.join(", "));
             }
         }
         checkOverwriteTargets(item.overwrites, "canalul " + item.name);
@@ -735,7 +788,7 @@ async function executePlan(guild, data, actorId) {
     }
 
     for (const item of data.categories) {
-        let category = guild.channels.cache.find(c => c.type === ChannelType.GuildCategory && c.name === item.name);
+        let category = guild.channels.cache.find(c => c.type === ChannelType.GuildCategory && (item.id ? c.id === item.id : c.name === item.name));
         const isNew = !category;
         if (isNew) {
             category = await guild.channels.create({ name: item.name, type: ChannelType.GuildCategory, reason });
@@ -752,7 +805,7 @@ async function executePlan(guild, data, actorId) {
     }
 
     for (const item of data.channels) {
-        let channel = guild.channels.cache.find(c => c.name === item.name && c.type === CHANNEL_TYPES[item.type]);
+        let channel = guild.channels.cache.find(c => c.type === CHANNEL_TYPES[item.type] && (item.id ? c.id === item.id : c.name === item.name));
         let parent = null;
         if (item.category) {
             parent = categoryMap.get(item.category) ||
@@ -844,7 +897,7 @@ async function showHelp(interaction) {
         "/architect boti — inventariaza toti botii, inclusiv offline (necesita Server Members Intent).",
         "/architect atribuie-rol — atribuie numai roluri obisnuite de membru/client, la cererea Fondatorului.",
         "",
-        "PROTECTII: numai Fondatorul; fara Administrator; fara stergeri; rolurile privilegiate si cele ale botilor sunt protejate; modificarile structurale folosesc plan, previzualizare si aprobare.",
+        "PROTECTII: numai Fondatorul; fara Administrator sau stergeri; inventar complet cu ID-uri; CENTRU-BOT-ETC protejat; modificarile structurale folosesc plan, previzualizare si aprobare.",
         "NOTA: pentru inventarul complet activeaza ARCHITECT_ENABLE_GUILD_MEMBERS_INTENT=true si Server Members Intent in Developer Portal."
     ].join("\n");
     return sendText(interaction, help, "etc-architect-comenzi.txt");
@@ -872,10 +925,70 @@ async function handleButton(interaction) {
         addHistory("plan_aprobat", { planId, userId: interaction.user.id });
         await saveState();
         await notifyChannel("✅ ETC Architect — plan aprobat de Fondator\nID plan: " + planId + "\nExecutia nu a inceput inca.");
+        const executeRow = new ActionRowBuilder().addComponents(
+            new ButtonBuilder()
+                .setCustomId("architect:execute:" + planId)
+                .setLabel("APLICA MODIFICARILE")
+                .setStyle(ButtonStyle.Success),
+            new ButtonBuilder()
+                .setCustomId("architect:reject:" + planId)
+                .setLabel("ANULEAZA PLANUL")
+                .setStyle(ButtonStyle.Danger)
+        );
         return interaction.update({
-            content: "PLAN APROBAT de Fondator. Inca nu s-a modificat nimic pe server. Pentru executie foloseste /architect aplica.",
-            components: []
+            content: "PLAN APROBAT de Fondator. Serverul nu a fost modificat inca. Apasa APLICA MODIFICARILE pentru executie.",
+            components: [executeRow]
         });
+    }
+
+    if (action === "execute") {
+        if (!state.approved) {
+            return interaction.update({ content: "Planul nu este aprobat. Genereaza din nou confirmarea Fondatorului.", components: [] });
+        }
+        await interaction.deferUpdate();
+        const approvedPlan = state.pendingPlan;
+        state.approved = false;
+        await saveState();
+        try {
+            await notifyChannel(
+                "🚧 ETC Architect — executie pornita din buton\nID plan: " + approvedPlan.id +
+                "\n" + planSummary(approvedPlan.data)
+            );
+            const result = await executePlan(
+                await client.guilds.fetch(GUILD_ID),
+                approvedPlan.data,
+                interaction.user.id
+            );
+            state.lastPlan = approvedPlan;
+            state.lastReport = { at: nowIso(), text: executionReport(result), counts: null, warnings: result.warnings };
+            state.pendingPlan = null;
+            state.expiresAt = 0;
+            state.approved = false;
+            addHistory("plan_executat_din_buton", { planId: approvedPlan.id, report: result });
+            await saveState();
+            await notifyChannel(
+                "✅ ETC Architect — executie incheiata din buton\nID plan: " + approvedPlan.id +
+                "\n" + executionReport(result) + "\nVerificare recomandata: /architect audit."
+            );
+            return interaction.editReply({
+                content: "MODIFICARI APLICATE\n\n" + executionReport(result) +
+                    "\n\nExecutia s-a incheiat. Ruleaza /architect audit pentru verificarea finala.",
+                components: []
+            });
+        } catch (error) {
+            addHistory("eroare_executie_din_buton", { planId: approvedPlan.id, error: error.message });
+            await saveState();
+            await notifyChannel(
+                "❌ ETC Architect — executie din buton oprita cu eroare\nID plan: " + approvedPlan.id +
+                "\nMotiv: " + (error.message || "Eroare necunoscuta.") +
+                "\nVerifica raportul inainte de o noua incercare."
+            );
+            return interaction.editReply({
+                content: "EXECUTIA S-A OPRIT CU EROARE\n" + (error.message || "Eroare necunoscuta.") +
+                    "\nVerifica Notificari si ruleaza /architect audit inainte de a reaproba planul.",
+                components: []
+            });
+        }
     }
 
     if (action === "reject") {
@@ -894,13 +1007,29 @@ async function generatePlanWithAI(guild) {
     const inspection = await collectInspection(guild);
     const { roles, channels, me } = await fetchServerData(guild);
     // Payload compact pentru a evita HTTP 413 la inventare Discord mari.
-    const roleSnapshot = roles.slice(0, 60).map(r => ({
+    // Inventarul complet este necesar: planurile trebuie sa foloseasca ID-uri reale,
+    // nu doar primele N canale sau nume care pot fi duplicate.
+    const roleSnapshot = roles.map(r => ({
         name: r.name, id: r.id, position: r.position, color: r.hexColor,
-        hoist: r.hoist, editable: r.editable, managed: r.managed
+        hoist: r.hoist, editable: r.editable, managed: r.managed,
+        permissions: permissionNames(r.permissions.bitfield)
     }));
-    const categorySnapshot = channels.filter(c => c.type === ChannelType.GuildCategory).slice(0, 30).map(c => ({ name: c.name, id: c.id }));
-    const channelSnapshot = channels.filter(c => c.type !== ChannelType.GuildCategory).slice(0, 50)
-        .map(c => ({ name: c.name, type: channelTypeName(c), category: c.parent?.name || null }));
+    const overwriteSnapshot = channel => [...(channel.permissionOverwrites?.cache?.values() || [])]
+        .filter(item => item.type === 0)
+        .map(item => ({
+            roleId: item.id,
+            allow: permissionNames(item.allow.bitfield),
+            deny: permissionNames(item.deny.bitfield)
+        }));
+    const categorySnapshot = channels.filter(c => c.type === ChannelType.GuildCategory).map(c => ({
+        name: c.name, id: c.id, overwrites: overwriteSnapshot(c)
+    }));
+    const channelSnapshot = channels.filter(c => c.type !== ChannelType.GuildCategory).map(c => ({
+        name: c.name, id: c.id, type: channelTypeName(c),
+        category: c.parent?.name || null, categoryId: c.parentId || null,
+        overwrites: overwriteSnapshot(c),
+        permissionsSynced: typeof c.permissionsLocked === "boolean" ? c.permissionsLocked : null
+    }));
 
     const blueprint = [
         "PROIECT: Evermore Tattoo Craiova (ETC Craiova), comunitate Discord oficiala pentru o afacere de tatuaje.",
@@ -911,29 +1040,39 @@ async function generatePlanWithAI(guild) {
         "ETC Security este responsabil de acordarea rolului Membru Verificat dupa verificare. Canalul de verificare existent trebuie pastrat.",
         "Canalele de securitate: canal comun alerte-securitate, canal ETC Guardian, canal ETC Security. Nu crea duplicate daca exista deja.",
         "Sistemele existente de programari, tichete, suport si meniuri trebuie pastrate; nu le recrea daca exista.",
-        "CERINTA: reorganizeaza vizual rolurile EXISTENTE, fara sa creezi roluri, categorii sau canale.",
-        "Scop: grupuri distincte in lista de membri Discord pentru gradele existente, staff, membri/playeri, clienti si rolurile botilor deja atribuite.",
-        "Pastreaza identitatea premium: negru/auriu/alb; Fondator albastru; verificat verde. Nu schimba culorile rolurilor protejate.",
-        "Nu schimba numele, permisiunile, mentionabilitatea sau pozitia niciunui rol. Singurele campuri permise sunt hoist:true si color pentru rolurile eligibile.",
-        "Nu atinge rolurile cu ID-urile 1583136575179460638, 1583355483958288488, 1583790789052338218, 1584754069921079338 sau 1585281467884507300.",
-        "Nu atinge roluri managed, roluri ne-editabile, roluri aflate la acelasi nivel sau deasupra rolului Architect si roluri cu nume duplicate.",
-        "Nu modifica permisiuni, overwrite-uri, categorii, canale, sisteme de programari, tichete, verificare sau acces privat.",
-        "Nu acorda si nu retrage roluri membrilor. Nu bana, nu da kick si nu sterge nimic."
+        "CERINTA: organizeaza permisiunile si asezarea canalelor EXISTENTE folosind ID-urile reale din inventar; nu crea si nu sterge resurse.",
+        "Pastreaza sistemele existente de programari, tichete, verificare, suport, meniuri si notificari; muta doar canale care au o destinatie clara.",
+        "CENTRU-BOT-ETC (categoria ID 1584284278139650068) este protejat: nu muta, redenumi si nu modifica permisiunile categoriei sau ale canalelor sale.",
+        "Pastreaza separat canalele publice meniu/programari si canalul programari staff; nu le face private si nu le expune in categorii interne.",
+        "Rolurile de securitate si administrare nu se amesteca cu gradele membrilor. Fondatorul ramane autoritatea suprema.",
+        "ID-uri de rol confirmate: Fondator 1583136575179460638; Vicepresedinte 1583355483958288488; ETC Craiova 1583790789052338218; ETC Architect 1585281467884507300; ETC Guardian 1584754069921079338; ETC Security 1585440226594259018; ETC Test 1585337810271870998; ETC STAFF 1584032762170581054; Staff ETC 1586495835007361124; Client ETC 1584034716007530547; Artist 1583140377035018310; Client fidel 1584037574983553065; Client 1583148696034344962; Membru special 1584036429867130950; Membru 1583148901308039358; Membru Verificat 1583994709049741322.",
+        "Nu presupune ca rolurile cu nume asemanatoare sunt acelasi rol. Foloseste ID-urile, nu potrivirea aproximativa a numelor.",
+        "Pentru canalele staff: acces doar rolurilor operationale relevante, Fondator si Vicepresedinte. Pentru AFK, rolul principal este ETC STAFF; nu acorda acces rolului Staff ETC fara dovada ca este folosit.",
+        "Pentru canalele publice: @everyone poate vedea doar canalele comunitare/publice si nu canalele staff, financiare, securitate sau administrare.",
+        "Pentru clienti si membri: nu acorda acces la canale private de staff, securitate, administrare, bot sau financiar.",
+        "Pentru boți: nu presupune ca toti trebuie sa vada toate canalele; acorda acces numai canalelor necesare rolului/serviciului lor.",
+        "Nu acorda Administrator, ManageGuild, ManageRoles, ManageChannels, BanMembers, KickMembers sau ManageWebhooks prin overwrite-uri.",
+        "Nu modifica permisiunile globale ale rolurilor si nu atinge rolurile protejate: Fondator, Vicepresedinte, ETC Craiova, ETC Architect, ETC Guardian.",
+        "Nu schimba nume de roluri/canale/categorii si nu schimba culorile. Nu modifica roluri sau membri. Nu bana, nu da kick si nu sterge nimic."
     ].join("\n");
 
     const prompt = [
         "Genereaza un plan JSON pentru ETC Architect, pe baza blueprint-ului si inventarului REAL de mai jos.",
         "Raspunde exclusiv cu un obiect JSON valid, fara markdown si fara explicatii.",
         "Schema obligatorie: {version:1, updateExisting:true, roles:[], categories:[], channels:[]}.",
-        "Returneaza EXCLUSIV roluri deja existente, cu numele exact din inventar. Fiecare rol trebuie sa aiba hoist:true.",
-        "categories si channels trebuie sa fie liste goale. Nu crea si nu actualiza categorii sau canale.",
-        "Nu include ID-uri inventate. Nu modifica numele, permisiunile, mentionable sau pozitia rolurilor.",
-        "Campurile permise pentru fiecare rol sunt name, hoist:true si optional color HEX.",
-        "Alege numai roluri cu nume unice, editable:true, managed:false si pozitie sub rolul Architect.",
-        "Exclude toate rolurile protejate enumerate in blueprint. Exclude @everyone si orice rol de integrare.",
-        "Pastreaza culorile premium existente unde sunt deja potrivite; Fondator ramane albastru, Membru Verificat verde, iar rolurile operationale pot folosi auriu/alb/negru.",
-        "Nu include roluri care nu au membri sau a caror categorie nu poate fi dedusa clar din nume.",
-        "Daca nu exista roluri eligibile, returneaza liste goale. Nu inventa si nu duplica roluri.",
+        "Nu crea resurse noi: fiecare categorie si canal din plan trebuie sa aiba id-ul exact din inventar; fiecare tinta de overwrite trebuie sa fie un ID de rol existent.",
+        "Returneaza roles:[]; nu modifica permisiunile globale, pozitiile, culorile sau gradele rolurilor.",
+        "Pentru categories, include numai categorii existente care necesita corectii clare de acces; schema: {id,name,overwrites:[{target:{type:'role',id},allow:[],deny:[]}]} .",
+        "Pentru channels, include numai canale existente; schema: {id,name,type,category:<ID categorie existenta sau null>,overwrites:[...]} .",
+        "Nu modifica categoria CENTRU-BOT-ETC ID 1584284278139650068 si niciun canal aflat in ea.",
+        "Nu include un canal daca destinatia sau publicul autorizat nu poate fi dedus fara dubiu din nume, categorie si context.",
+        "Nu folosi overwrite-uri pe membri individuali. Foloseste numai ID-uri de rol existente sau @everyone cu ID-ul serverului.",
+        "Nu acorda permisiuni administrative prin overwrite. ALLOW trebuie limitat la ViewChannel, SendMessages, ReadMessageHistory, EmbedLinks, AttachFiles, AddReactions, Connect, Speak, UseApplicationCommands si permisiuni strict necesare tipului de canal.",
+        "Nu acorda acces clientilor/membrilor la canale staff, securitate, financiar, administrare sau bot. Nu acorda tuturor botilor acces general.",
+        "Nu modifica sau sterge alte overwrite-uri decat cele explicit incluse in plan; listele allow/deny trebuie sa fie minimale.",
+        "Pentru rolurile protejate, nu include deny pentru Fondator si nu schimba accesul Fondatorului. Exclude orice canal unde exista ambiguitate privind accesul.",
+        "Foloseste numele exacte si ID-urile exacte din inventar. Daca nu poti justifica o schimbare, omite elementul.",
+        "Exclude toate rolurile protejate enumerate in blueprint. Nu inventa, nu duplica si nu redenumi resurse.",
         "Blueprint ETC:\n" + blueprint,
         "INVENTAR REAL DISCORD:\n" + JSON.stringify({
             server: { id: guild.id, name: guild.name },
@@ -984,14 +1123,60 @@ async function generatePlanWithAI(guild) {
     catch { throw new Error("AI-ul nu a returnat JSON valid. Nu s-a creat niciun plan."); }
 
     const data = validatePlan(parsed);
-    if (!data.updateExisting) throw new Error("Protectie: planul trebuie sa actualizeze numai rolurile existente.");
-    if (data.categories.length || data.channels.length) {
-        throw new Error("Protectie: reorganizarea premium nu poate modifica categorii sau canale.");
+    if (!data.updateExisting) throw new Error("Protectie: planul trebuie sa actualizeze numai resursele existente.");
+    const protectedCategoryIds = new Set(["1584284278139650068"]);
+    const protectedChannelIds = new Set([
+        "1583367526870679554", // meniu public
+        "1584065489066262548", // programari publice
+        "1583835709905567824"  // programari staff
+    ]);
+    const safeOverwriteAllow = new Set([
+        "ViewChannel", "SendMessages", "ReadMessageHistory", "EmbedLinks",
+        "AttachFiles", "AddReactions", "Connect", "Speak", "UseApplicationCommands"
+    ]);
+    const categoryIds = new Set(categorySnapshot.map(item => item.id));
+    const channelIds = new Set(channelSnapshot.map(item => item.id));
+    for (const item of data.categories) {
+        if (!item.id || !categoryIds.has(item.id)) throw new Error("Protectie: categoria trebuie identificata printr-un ID existent din inventar.");
+        const existing = channels.find(channel => channel.id === item.id);
+        if (!existing || existing.type !== ChannelType.GuildCategory || existing.name !== item.name) {
+            throw new Error("Protectie: ID-ul si numele categoriei nu corespund inventarului real.");
+        }
+        if (protectedCategoryIds.has(item.id)) throw new Error("Protectie: CENTRU-BOT-ETC este exclus din reorganizarea automata.");
+    }
+    for (const item of data.channels) {
+        if (!item.id || !channelIds.has(item.id)) throw new Error("Protectie: canalul trebuie identificat printr-un ID existent din inventar.");
+        const existing = channels.find(channel => channel.id === item.id);
+        if (!existing || existing.type !== CHANNEL_TYPES[item.type] || existing.name !== item.name) {
+            throw new Error("Protectie: ID-ul, numele si tipul canalului nu corespund inventarului real.");
+        }
+        if (protectedChannelIds.has(item.id)) {
+            throw new Error("Protectie: canal public/de programari confirmat este exclus din reorganizarea automata.");
+        }
+        if (existing?.parentId && protectedCategoryIds.has(existing.parentId)) {
+            throw new Error("Protectie: canalele din CENTRU-BOT-ETC nu pot fi mutate sau modificate automat.");
+        }
     }
     const protectedRoleIds = new Set([
         "1583136575179460638", "1583355483958288488", "1583790789052338218",
         "1584754069921079338", "1585281467884507300"
     ]);
+    const founderId = "1583136575179460638";
+    for (const resource of [...data.categories, ...data.channels]) {
+        for (const overwrite of resource.overwrites || []) {
+            if (overwrite.target.type === "member") {
+                throw new Error("Protectie: planul automat nu poate crea overwrite-uri pentru membri individuali.");
+            }
+            if ((overwrite.target.type === "role" && protectedRoleIds.has(overwrite.target.id)) &&
+                overwrite.deny.length) {
+                throw new Error("Protectie: planul nu poate refuza permisiuni rolurilor de conducere si administrare ETC.");
+            }
+            const unsafeAllow = overwrite.allow.filter(permission => !safeOverwriteAllow.has(permission));
+            if (unsafeAllow.length) {
+                throw new Error("Protectie: overwrite-ul contine permisiuni in afara listei sigure: " + unsafeAllow.join(", "));
+            }
+        }
+    }
     const seenRoleIds = new Set();
     for (const item of data.roles) {
         const matches = roles.filter(role => role.name === item.name);
@@ -1009,9 +1194,6 @@ async function generatePlanWithAI(guild) {
             throw new Error("Protectie: planul poate modifica numai afisarea separata si culoarea rolului " + item.name + ".");
         }
         if (item.hoist !== true) throw new Error("Protectie: fiecare rol selectat trebuie sa aiba hoist:true.");
-    }
-    if (!data.roles.length) {
-        throw new Error("Nu exista roluri eligibile pentru reorganizare. Nicio modificare nu a fost propusa.");
     }
     return data;
 }
@@ -1140,9 +1322,9 @@ async function interactionHandler(interaction) {
             });
             await notifyChannel(
                 "🤖 ETC Architect — plan generat cu AI si validat\nID: " + id +
-                "\\nRoluri noi: " + data.roles.length +
-                " | Categorii noi: " + data.categories.length +
-                " | Canale noi: " + data.channels.length +
+                "\\nRoluri actualizate: " + data.roles.length +
+                " | Categorii actualizate: " + data.categories.length +
+                " | Canale mutate/actualizate: " + data.channels.length +
                 "\\nPlanul este in asteptarea aprobarii Fondatorului. Nu s-a modificat nimic."
             );
             return interaction.editReply({

@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - feature/etc-shared-hosting-architect-2026-12-23
+      - feature/architect-autonomous-safe-ops-2026-12-29
   pull_request:
     branches:
       - feature/etc-shared-hosting-architect-2026-12-23
