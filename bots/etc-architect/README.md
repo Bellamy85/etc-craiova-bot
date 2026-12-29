@@ -40,3 +40,27 @@ Numai Fondatorul cu ID-ul configurat poate folosi comenzile. Nu se șterg automa
 
 ## Activare
 Această integrare este pregătită pe o ramură GitHub separată. Nu schimba ramura aplicației FadeHost și nu porni redeploy până când variabilele private nu sunt adăugate și confirmate.
+
+## Arhiva persistentă Architect
+Architect creează automat următoarea structură în directorul local al aplicației:
+
+    data/archive/
+    ├── index.json
+    ├── plans/
+    ├── reports/
+    ├── inspections/
+    ├── configurations/
+    └── executions/
+
+- Planurile importate și generate, rapoartele, inspecțiile și rezultatele execuțiilor sunt salvate ca fișiere JSON.
+- Indexul permite căutarea și redeschiderea fișierelor din Discord.
+- `/architect arhiva` listează ultimele fișiere.
+- `/architect arhiva cauta:<termen>` caută după titlu, tip și rezumat.
+- `/architect arhiva id:<ID>` redeschide fișierul selectat.
+- Dacă indexul se deteriorează, Architect încearcă să îl reconstruiască din fișierele existente.
+- Fișierele sunt scrise atomic, iar arhiva nu conține tokenuri sau chei API.
+
+**Important pentru FadeHost:** arhiva supraviețuiește repornirilor procesului atât timp cât directorul aplicației rămâne pe discul persistent. Înainte de redeploy sau mutarea aplicației trebuie confirmat dacă FadeHost păstrează `bots/etc-architect/src/data/`; dacă nu, este necesar un volum persistent separat sau backup extern. Nu șterge directorul `data`.
+
+## Protecția ierarhiei Discord
+Rolul Fondator (`1583136575179460638`) trebuie să fie deasupra rolului ETC Architect și al celorlalți boți ETC. Codul blochează planurile care modifică roluri cât timp această condiție nu este îndeplinită. Mutarea rolului Fondator în Discord trebuie făcută manual de Fondator; Architect nu își poate repara singur poziția propriului rol.

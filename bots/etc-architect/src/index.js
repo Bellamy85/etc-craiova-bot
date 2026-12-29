@@ -49,6 +49,21 @@ if (!Number.isFinite(APPROVAL_MS) || APPROVAL_MS < 60000) {
 
 const DATA_DIR = path.join(__dirname, "data");
 const STATE_FILE = path.join(DATA_DIR, "architect-state.json");
+const ARCHIVE_DIR = path.join(DATA_DIR, "archive");
+const ARCHIVE_INDEX_FILE = path.join(ARCHIVE_DIR, "index.json");
+const ARCHIVE_FOLDER_BY_TYPE = { plan: "plans", report: "reports", inspection: "inspections", configuration: "configurations", execution: "executions" };
+const PROTECTED_ROLE_IDS = new Set([
+    "1583136575179460638", "1583355483958288488", "1583790789052338218",
+    "1584754069921079338", "1585281467884507300", "1585337810271870998",
+    "1585440226594259018", "1586648333517324408"
+]);
+const PROTECTED_ROLE_NAMES = new Set(["👑 fondator", "fondator"]);
+const HIGH_RISK_ROLE_PERMISSIONS = new Set([
+    "Administrator", "ManageGuild", "ManageRoles", "ManageChannels", "ManageWebhooks",
+    "ViewAuditLog", "BanMembers", "KickMembers", "ModerateMembers", "ManageMessages",
+    "ManageThreads", "ManageNicknames", "ManageGuildExpressions", "ManageEmojisAndStickers",
+    "ManageEvents", "MentionEveryone"
+]);
 
 // Canalul privat pentru jurnalul automat ETC Architect.
 const NOTIFICATION_CHANNEL_ID =
@@ -74,6 +89,30 @@ const CHANNEL_TYPE_NAMES = new Map(
     Object.entries(CHANNEL_TYPES).map(([name, value]) => [value, name])
 );
 
+function isProtectedRole(role) {
+    return Boolean(role && (
+        PROTECTED_ROLE_IDS.has(role.id) ||
+        PROTECTED_ROLE_NAMES.has(String(role.name || "").trim().toLocaleLowerCase("ro"))
+    ));
+}
+
+async function assertFounderRoleAboveArchitect(guild, me) {
+    await guild.roles.fetch();
+    const founderRole = guild.roles.cache.get("1583136575179460638");
+    if (!founderRole) throw new Error("Protectie ierarhie: rolul Fondator nu a fost gasit. Nu execut modificari asupra rolurilor.");
+    if (me.roles.highest.position >= founderRole.position) {
+        throw new Error("Protectie ierarhie: rolul ETC Architect este la acelasi nivel sau deasupra Fondatorului. Mută manual rolul 👑 FONDATOR deasupra rolului ETC Architect în Discord, apoi reîncearcă. Nu am modificat nimic.");
+    }
+}
+
+function assertRoleCanBeManaged(role, me, label = "rol") {
+    if (!role) throw new Error("Protectie: " + label + " nu mai exista.");
+    if (isProtectedRole(role)) throw new Error("Protectie: rolul " + role.name + " este protejat si nu poate fi modificat de Architect.");
+    if (role.managed || !role.editable || role.position >= me.roles.highest.position) {
+        throw new Error("Protectie: " + label + " " + role.name + " este gestionat, ne-editabil sau la/deasupra rolului Architect.");
+    }
+}
+
 const command = new SlashCommandBuilder()
     .setName("architect")
     .setDescription("Arhitect tehnic si administrator controlat ETC Craiova")
@@ -92,6 +131,9 @@ const command = new SlashCommandBuilder()
     .addSubcommand(s => s.setName("previzualizeaza").setDescription("Arata planul fara sa modifice serverul"))
     .addSubcommand(s => s.setName("aprobare").setDescription("Afiseaza butoanele APROBA si RESPINGE"))
     .addSubcommand(s => s.setName("aplica").setDescription("Executa numai planul aprobat de Fondator"))
+    .addSubcommand(s => s.setName("arhiva").setDescription("Listeaza, cauta sau deschide fisierele salvate")
+        .addStringOption(o => o.setName("cauta").setDescription("Cauta dupa titlu, tip sau continut").setRequired(false))
+        .addStringOption(o => o.setName("id").setDescription("ID-ul exact al fisierului de deschis").setRequired(false)))
     .addSubcommand(s => s.setName("istoric").setDescription("Afiseaza istoricul actiunilor Architect"))
     .addSubcommand(s => s.setName("diagnostic").setDescription("Verifica starea tehnica si permisiunile botului"))
     .addSubcommand(s => s.setName("securitate").setDescription("Executa auditul de securitate si riscurile serverului"))
@@ -166,6 +208,79 @@ async function notifyChannel(content, attachmentText = null, fileName = "etc-arc
     }
 }
 
+async function writeAtomicFile(filePath, content) {
+    await fs.mkdir(path.dirname(filePath), { recursive: true });
+    const temporaryFile = filePath + "." + crypto.randomUUID() + ".tmp";
+    await fs.writeFile(temporaryFile, content, "utf8");
+    await fs.rename(temporaryFile, filePath);
+}
+
+async function readArchiveIndex() {
+    try {
+        const parsed = JSON.parse(await fs.readFile(ARCHIVE_INDEX_FILE, "utf8"));
+        if (!Array.isArray(parsed)) throw new Error("Indexul arhivei nu este o lista valida.");
+        return parsed;
+    } catch (error) {
+        if (error.code === "ENOENT") return [];
+        console.error("[ARHIVA] Index invalid; incerc reconstruirea din fisierele salvate:", error.message);
+        const recovered = [];
+        for (const [type, folder] of Object.entries(ARCHIVE_FOLDER_BY_TYPE)) {
+            const directory = path.join(ARCHIVE_DIR, folder);
+            const files = await fs.readdir(directory).catch(readError => {
+                if (readError.code === "ENOENT") return [];
+                throw readError;
+            });
+            for (const name of files.filter(item => item.endsWith(".json"))) {
+                try {
+                    const artifact = JSON.parse(await fs.readFile(path.join(directory, name), "utf8"));
+                    if (artifact && artifact.id && artifact.type === type && typeof artifact.content === "string") {
+                        const { content, ...entry } = artifact;
+                        recovered.push(entry);
+                    }
+                } catch (readError) {
+                    console.error("[ARHIVA] Fisier ignorat la reconstruirea indexului:", name, readError.message);
+                }
+            }
+        }
+        recovered.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+        await writeAtomicFile(ARCHIVE_INDEX_FILE, JSON.stringify(recovered, null, 2));
+        return recovered;
+    }
+}
+
+async function archiveArtifact(type, title, content, metadata = {}) {
+    const folder = ARCHIVE_FOLDER_BY_TYPE[type];
+    if (!folder) throw new Error("Categorie de arhiva necunoscuta: " + type);
+    const createdAt = nowIso();
+    const id = createdAt.replace(/[-:TZ.]/g, "").slice(0, 14) + "-" + crypto.randomUUID().slice(0, 8);
+    const entry = {
+        id, type, title: String(title || "Fisier ETC Architect").slice(0, 160), createdAt,
+        file: folder + "/" + id + ".json",
+        summary: String(content || "").replace(/\s+/g, " ").slice(0, 1800),
+        metadata
+    };
+    await writeAtomicFile(
+        path.join(ARCHIVE_DIR, folder, id + ".json"),
+        JSON.stringify({ ...entry, content: String(content ?? "") }, null, 2)
+    );
+    const index = await readArchiveIndex();
+    const updatedIndex = index.filter(item => item.id !== id);
+    updatedIndex.unshift(entry);
+    await writeAtomicFile(ARCHIVE_INDEX_FILE, JSON.stringify(updatedIndex, null, 2));
+    return entry;
+}
+
+async function readArchiveArtifact(id) {
+    if (typeof id !== "string" || !/^\d{14}-[a-f0-9]{8}$/.test(id)) throw new Error("ID de arhiva invalid.");
+    const index = await readArchiveIndex();
+    const entry = index.find(item => item.id === id);
+    if (!entry || !ARCHIVE_FOLDER_BY_TYPE[entry.type]) throw new Error("Nu gasesc fisierul cu ID-ul " + id + ".");
+    const filePath = path.join(ARCHIVE_DIR, ARCHIVE_FOLDER_BY_TYPE[entry.type], id + ".json");
+    const artifact = JSON.parse(await fs.readFile(filePath, "utf8"));
+    if (artifact.id !== id || typeof artifact.content !== "string") throw new Error("Fisierul din arhiva este incomplet sau invalid.");
+    return artifact;
+}
+
 async function saveState() {
     await fs.mkdir(DATA_DIR, { recursive: true });
     const temporaryFile = STATE_FILE + ".tmp";
@@ -174,6 +289,13 @@ async function saveState() {
 }
 
 async function loadState() {
+    await fs.mkdir(ARCHIVE_DIR, { recursive: true });
+    try {
+        await fs.access(ARCHIVE_INDEX_FILE);
+    } catch (error) {
+        if (error.code === "ENOENT") await writeAtomicFile(ARCHIVE_INDEX_FILE, "[]");
+        else throw error;
+    }
     try {
         const saved = JSON.parse(await fs.readFile(STATE_FILE, "utf8"));
         state.pendingPlan = saved.pendingPlan || null;
@@ -287,6 +409,10 @@ async function collectInspection(guild) {
     if (!me.permissions.has(FLAGS.ViewChannel)) warnings.push("Botului ii lipseste View Channel.");
     if (guild.roles.everyone.permissions.has(FLAGS.Administrator)) warnings.push("@everyone are permisiunea Administrator.");
 
+    const founderRole = roles.find(role => role.id === "1583136575179460638");
+    if (!founderRole) warnings.push("Rolul Fondator nu a fost gasit; ierarhia de protectie nu poate fi confirmata.");
+    else if (me.roles.highest.position >= founderRole.position) warnings.push("RISC CRITIC: rolul ETC Architect este la acelasi nivel sau deasupra rolului Fondator. Mutati manual rolul Fondator deasupra tuturor rolurilor botilor ETC.");
+
     for (const role of roles) {
         if (role.id !== guild.id && role.permissions.has(FLAGS.Administrator)) {
             warnings.push("Rolul " + role.name + " are Administrator.");
@@ -383,6 +509,8 @@ async function runAutomaticInspection(guild, reason) {
             counts: result.counts,
             warnings: result.warnings
         };
+        await archiveArtifact("inspection", "Inspectie automata " + reason, result.text, { counts: result.counts, warnings: result.warnings.length })
+            .catch(error => console.error("[ARHIVA] Nu am putut salva inspectia:", error.message));
         state.lastInspectionAt = result.at;
 
         addHistory(
@@ -518,6 +646,9 @@ function validateOverwrites(list, label) {
         }
         const allow = permissions(item.allow, label + ".allow");
         const deny = permissions(item.deny, label + ".deny");
+        if (allow.some(p => HIGH_RISK_ROLE_PERMISSIONS.has(p))) {
+            throw new Error(label + " incearca sa acorde o permisiune administrativa sau de moderare prin overwrite.");
+        }
         if (allow.some(p => deny.includes(p))) throw new Error("O permisiune nu poate fi simultan allow si deny.");
         return { target, allow, deny };
     });
@@ -567,7 +698,7 @@ function validatePlan(input) {
             throw new Error("Nume invalid la channels[" + i + "].");
         }
         channel.type = channel.type || "text";
-        if (!CHANNEL_TYPES[channel.type]) throw new Error("Tip invalid pentru canalul " + channel.name + ".");
+        if (CHANNEL_TYPES[channel.type] === undefined) throw new Error("Tip invalid pentru canalul " + channel.name + ".");
         channel.overwrites = validateOverwrites(channel.overwrites, "channels[" + i + "].overwrites");
         if (channel.category !== undefined && typeof channel.category !== "string") {
             throw new Error("Categoria canalului " + channel.name + " trebuie sa fie nume sau ID.");
@@ -642,15 +773,31 @@ async function preflightPlan(guild, data) {
     const plannedRoleNames = new Set(data.roles.map(item => item.name));
     const plannedCategoryNames = new Set(data.categories.map(item => item.name));
 
+    if (data.roles.length) await assertFounderRoleAboveArchitect(guild, me);
+
     for (const item of data.roles) {
-        const existing = roles.find(role => role.name === item.name);
-        if (existing && data.updateExisting && !existing.editable) {
-            throw new Error("Preverificare esuata: rolul \"" + item.name + "\" nu poate fi administrat de bot. Verifica ierarhia.");
+        const matches = roles.filter(role => role.name === item.name);
+        if (matches.length > 1) throw new Error("Preverificare esuata: exista mai multe roluri cu numele " + item.name + ". Nu aleg automat intre duplicate.");
+        const existing = matches[0];
+        if (existing && data.updateExisting) assertRoleCanBeManaged(existing, me, "rolul");
+        if (item.permissions?.some(name => HIGH_RISK_ROLE_PERMISSIONS.has(name))) {
+            throw new Error("Preverificare esuata: planul incearca sa acorde permisiuni administrative sau de moderare rolului " + item.name + ".");
         }
     }
 
     function checkOverwriteTargets(items, label) {
         for (const overwrite of items || []) {
+            if (overwrite.target.type === "role") {
+                const targetMatches = overwrite.target.id
+                    ? [guild.roles.cache.get(overwrite.target.id)].filter(Boolean)
+                    : roles.filter(role => role.name === overwrite.target.name);
+                const targetName = String(overwrite.target.name || targetMatches[0]?.name || "").trim().toLocaleLowerCase("ro");
+                if (targetMatches.length > 1) throw new Error("Preverificare esuata: tinta de rol este ambigua in " + label + ".");
+                if (targetMatches.some(isProtectedRole) || PROTECTED_ROLE_NAMES.has(targetName) ||
+                    (overwrite.target.id && PROTECTED_ROLE_IDS.has(overwrite.target.id))) {
+                    throw new Error("Preverificare esuata: planul incearca sa schimbe permisiunile unui rol protejat in " + label + ".");
+                }
+            }
             if (overwrite.target.type === "role" && !findRole(guild, overwrite.target) &&
                 !(overwrite.target.name && plannedRoleNames.has(overwrite.target.name))) {
                 throw new Error("Preverificare esuata: rolul " + (overwrite.target.name || overwrite.target.id) + " din " + label + " nu exista si nu este creat in plan.");
@@ -685,6 +832,7 @@ async function preflightPlan(guild, data) {
 async function executePlan(guild, data, actorId) {
     await preflightPlan(guild, data);
     const botMember = await guild.members.fetchMe();
+    if (data.roles.length) await assertFounderRoleAboveArchitect(guild, botMember);
     const reason = "ETC Architect — aprobat de Fondator " + actorId;
     const report = {
         createdRoles: [], updatedRoles: [], keptRoles: [],
@@ -695,7 +843,10 @@ async function executePlan(guild, data, actorId) {
     const categoryMap = new Map();
 
     for (const item of data.roles) {
-        let role = guild.roles.cache.find(r => r.name === item.name);
+        const matches = guild.roles.cache.filter(r => r.name === item.name);
+        if (matches.size > 1) throw new Error("Executie oprita: nume de rol duplicat pentru " + item.name + ".");
+        let role = matches.first() || null;
+        if (role && data.updateExisting) assertRoleCanBeManaged(role, botMember, "rolul");
         // Actualizeaza numai campurile prezente in JSON.
         // Campurile omise raman neschimbate pe rolurile existente.
         const options = { name: item.name };
@@ -837,6 +988,7 @@ async function showHelp(interaction) {
         "/architect previzualizeaza — simuleaza planul fara modificari.",
         "/architect aprobare — afiseaza butoanele APROBA / RESPINGE.",
         "/architect aplica — executa numai planul aprobat de Fondator.",
+        "/architect arhiva — listeaza fisierele salvate; foloseste cauta pentru cautare sau id pentru deschidere.",
         "/architect istoric — afiseaza istoricul actiunilor.",
         "/architect diagnostic — verifica permisiunile si starea tehnica.",
         "/architect securitate — audit de securitate al rolurilor si configuratiei.",
@@ -988,10 +1140,7 @@ async function generatePlanWithAI(guild) {
     if (data.categories.length || data.channels.length) {
         throw new Error("Protectie: reorganizarea premium nu poate modifica categorii sau canale.");
     }
-    const protectedRoleIds = new Set([
-        "1583136575179460638", "1583355483958288488", "1583790789052338218",
-        "1584754069921079338", "1585281467884507300"
-    ]);
+    const protectedRoleIds = PROTECTED_ROLE_IDS;
     const seenRoleIds = new Set();
     for (const item of data.roles) {
         const matches = roles.filter(role => role.name === item.name);
@@ -1049,6 +1198,8 @@ async function interactionHandler(interaction) {
             await deferPrivate(interaction);
             const result = await collectInspection(guild);
             state.lastReport = { at: result.at, text: result.text, counts: result.counts, warnings: result.warnings };
+            await archiveArtifact("inspection", "Inspectie manuala", result.text, { counts: result.counts, warnings: result.warnings.length })
+                .catch(error => console.error("[ARHIVA] Nu am putut salva inspectia:", error.message));
             state.lastInspectionAt = result.at;
             addHistory("inspectie_completa", { counts: result.counts, warnings: result.warnings.length });
             await saveState();
@@ -1067,6 +1218,7 @@ async function interactionHandler(interaction) {
             await deferPrivate(interaction);
             await guild.roles.fetch();
             const report = rolesReport(guild);
+            await archiveArtifact("report", "Inventar roluri", report).catch(error => console.error("[ARHIVA] Nu am putut salva inventarul rolurilor:", error.message));
             await notifyChannel("📚 ETC Architect — inventar roluri\nServer: " + guild.name, report, "etc-architect-roluri.txt");
             return sendText(interaction, report, "etc-architect-roluri.txt");
         }
@@ -1075,6 +1227,7 @@ async function interactionHandler(interaction) {
             await deferPrivate(interaction);
             await guild.channels.fetch();
             const report = channelsReport(guild);
+            await archiveArtifact("report", "Inventar canale si categorii", report).catch(error => console.error("[ARHIVA] Nu am putut salva inventarul canalelor:", error.message));
             await notifyChannel("🗂️ ETC Architect — inventar canale si categorii\nServer: " + guild.name, report, "etc-architect-canale.txt");
             return sendText(interaction, report, "etc-architect-canale.txt");
         }
@@ -1083,6 +1236,7 @@ async function interactionHandler(interaction) {
             await deferPrivate(interaction);
             await Promise.all([guild.roles.fetch(), guild.channels.fetch()]);
             const report = permissionsReport(guild);
+            await archiveArtifact("report", "Raport permisiuni explicite", report).catch(error => console.error("[ARHIVA] Nu am putut salva raportul de permisiuni:", error.message));
             await notifyChannel("🔐 ETC Architect — raport permisiuni explicite\nServer: " + guild.name, report, "etc-architect-permisiuni.txt");
             return sendText(interaction, report, "etc-architect-permisiuni.txt");
         }
@@ -1103,6 +1257,8 @@ async function interactionHandler(interaction) {
                 "Auditul identifica riscuri tehnice observabile; nu presupune ce permisiuni doreste Fondatorul pentru fiecare rol."
             ].join("\n");
             state.lastReport = { at: inspection.at, text: report, counts: inspection.counts, warnings: findings };
+            await archiveArtifact("report", "Audit general", report, { findings: findings.length })
+                .catch(error => console.error("[ARHIVA] Nu am putut salva auditul:", error.message));
             state.lastInspectionAt = inspection.at;
             addHistory("audit_general", { findings: findings.length });
             await saveState();
@@ -1124,6 +1280,7 @@ async function interactionHandler(interaction) {
             await deferPrivate(interaction);
             const data = await generatePlanWithAI(guild);
             const id = crypto.randomUUID().slice(0, 12);
+            await archiveArtifact("plan", "Plan generat cu AI " + id, JSON.stringify(data, null, 2), { planId: id, generatedByAI: true });
             state.pendingPlan = { id, data, importedAt: nowIso(), importedBy: interaction.user.id, generatedByAI: true };
             state.expiresAt = Date.now() + APPROVAL_MS;
             state.approved = false;
@@ -1164,6 +1321,7 @@ async function interactionHandler(interaction) {
             try { parsed = JSON.parse(raw); } catch { throw new Error("Fisierul nu contine JSON valid."); }
             const data = validatePlan(parsed);
             const id = crypto.randomUUID().slice(0, 12);
+            await archiveArtifact("plan", "Plan importat " + id, JSON.stringify(data, null, 2), { planId: id, importedBy: interaction.user.id });
             state.pendingPlan = { id, data, importedAt: nowIso(), importedBy: interaction.user.id };
             state.expiresAt = Date.now() + APPROVAL_MS;
             state.approved = false;
@@ -1237,6 +1395,8 @@ async function interactionHandler(interaction) {
                 const result = await executePlan(guild, approvedPlan.data, interaction.user.id);
                 state.lastPlan = approvedPlan;
                 state.lastReport = { at: nowIso(), text: executionReport(result), counts: null, warnings: result.warnings };
+                await archiveArtifact("execution", "Executie plan " + approvedPlan.id, executionReport(result), { planId: approvedPlan.id, result })
+                    .catch(archiveError => console.error("[ARHIVA] Executia a reusit, dar raportul nu a putut fi arhivat:", archiveError.message));
                 state.pendingPlan = null;
                 state.expiresAt = 0;
                 state.approved = false;
@@ -1249,6 +1409,8 @@ async function interactionHandler(interaction) {
                 return sendText(interaction, "Executia s-a incheiat.\n\n" + executionReport(result) + "\n\nFoloseste /architect audit pentru verificare.", "etc-architect-executie.txt");
             } catch (error) {
                 addHistory("eroare_executie", { planId: approvedPlan.id, error: error.message });
+                await archiveArtifact("execution", "Eroare executie plan " + approvedPlan.id, error.stack || error.message, { planId: approvedPlan.id, failed: true })
+                    .catch(archiveError => console.error("[ARHIVA] Nu am putut salva eroarea executiei:", archiveError.message));
                 await saveState();
                 await notifyChannel(
                     "❌ ETC Architect — eroare in timpul executiei\nID plan: " + approvedPlan.id +
@@ -1275,6 +1437,8 @@ async function interactionHandler(interaction) {
                 ...inspection.warnings.map((item, index) => (index + 1) + ". " + item)
             ].join("\n");
             state.lastReport = { at: inspection.at, text: report, counts: inspection.counts, warnings: inspection.warnings };
+            await archiveArtifact("report", "Diagnostic tehnic", report, { warnings: inspection.warnings.length })
+                .catch(error => console.error("[ARHIVA] Nu am putut salva diagnosticul:", error.message));
             addHistory("diagnostic_tehnic", { warnings: inspection.warnings.length });
             await saveState();
             await notifyChannel("🧰 ETC Architect — diagnostic tehnic\nConstatari: " + inspection.warnings.length, report, "etc-architect-diagnostic.txt");
@@ -1296,6 +1460,8 @@ async function interactionHandler(interaction) {
                 "Guardian monitorizeaza evenimentele in timp real. Acest audit nu verifica IP-uri si nu poate detecta compromiterea unui calculator."
             ].join("\n");
             state.lastReport = { at: inspection.at, text: report, counts: inspection.counts, warnings: findings };
+            await archiveArtifact("report", "Audit de securitate", report, { findings: findings.length })
+                .catch(error => console.error("[ARHIVA] Nu am putut salva auditul de securitate:", error.message));
             addHistory("audit_securitate", { findings: findings.length });
             await saveState();
             await notifyChannel("🛡️ ETC Architect — audit de securitate\nConstatari: " + findings.length, report, "etc-architect-securitate.txt");
@@ -1321,6 +1487,8 @@ async function interactionHandler(interaction) {
             }
             if (selected.length > 150) lines.push("\nLista limitata la primele 150 intrari; totalul este complet.");
             const report = lines.join("\n");
+            await archiveArtifact("report", sub === "boti" ? "Inventar boti ETC" : "Inventar membri", report, { total: selected.length })
+                .catch(error => console.error("[ARHIVA] Nu am putut salva inventarul:", error.message));
             addHistory(sub === "boti" ? "inventar_boti" : "inventar_membri", { total: selected.length });
             await saveState();
             await notifyChannel("📋 ETC Architect — " + (sub === "boti" ? "inventar boți" : "inventar membri") + "\nTotal: " + selected.length, report, "etc-architect-" + sub + ".txt");
@@ -1337,6 +1505,7 @@ async function interactionHandler(interaction) {
             if (!me.permissions.has(FLAGS.ManageRoles)) {
                 throw new Error("ETC Architect nu are permisiunea Manage Roles. Nu s-a modificat nimic.");
             }
+            await assertFounderRoleAboveArchitect(guild, me);
 
             // Allowlist pentru aplicatiile/botii ETC cunoscuti. Aplicatiile Aventrix Ro sunt excluse intentionat.
             const etcBotIds = new Set([
@@ -1468,6 +1637,8 @@ async function interactionHandler(interaction) {
                 higherHoistedRoles
             });
             state.lastReport = { at: nowIso(), text: report, counts: null, warnings: failed.map(item => item.reason) };
+            await archiveArtifact("report", "Organizare membri si boti ETC", report, { verified: verified.length, failed: failed.length })
+                .catch(error => console.error("[ARHIVA] Nu am putut salva raportul de organizare:", error.message));
             await saveState();
             await notifyChannel(
                 "🤖 ETC Architect — organizare membri finalizata\nBoți ETC prezenti: " + etcBots.length +
@@ -1492,8 +1663,10 @@ async function interactionHandler(interaction) {
                 FLAGS.BanMembers, FLAGS.KickMembers, FLAGS.ModerateMembers
             ];
             const me = await guild.members.fetchMe();
+            await assertFounderRoleAboveArchitect(guild, me);
             if (user.bot) throw new Error("Aceasta comanda atribuie roluri doar membrilor umani.");
-            if (!allowedName || protectedIds.has(role.id) || role.managed || !role.editable || role.position >= me.roles.highest.position || dangerous.some(flag => role.permissions.has(flag))) {
+            if (!allowedName || protectedIds.has(role.id) || isProtectedRole(role) || role.managed || !role.editable ||
+                role.position >= me.roles.highest.position || dangerous.some(flag => role.permissions.has(flag))) {
                 throw new Error("Rolul selectat este privilegiat, gestionat de integrare sau nu este un rol obisnuit de membru/client permis.");
             }
             const member = await guild.members.fetch(user.id);
@@ -1503,6 +1676,32 @@ async function interactionHandler(interaction) {
             await saveState();
             await notifyChannel("👤 ETC Architect — rol atribuit\nMembru: " + user.tag + " (" + user.id + ")\nRol: " + role.name + " (" + role.id + ")");
             return replyPrivate(interaction, "Rolul " + role.name + " a fost atribuit lui " + user.tag + ". Discord a confirmat atribuirea.");
+        }
+
+        if (sub === "arhiva") {
+            const requestedId = interaction.options.getString("id");
+            if (requestedId) {
+                const artifact = await readArchiveArtifact(requestedId);
+                const extension = artifact.type === "plan" || artifact.type === "configuration" ? "json" : "txt";
+                return sendText(interaction, artifact.content, "etc-architect-" + artifact.type + "-" + artifact.id + "." + extension);
+            }
+            const query = (interaction.options.getString("cauta") || "").trim().toLocaleLowerCase("ro");
+            const index = await readArchiveIndex();
+            const matches = (query
+                ? index.filter(item => [item.id, item.type, item.title, item.summary].join(" ").toLocaleLowerCase("ro").includes(query))
+                : index).slice(0, 25);
+            const report = [
+                "ETC ARCHITECT — ARHIVA",
+                "Fisiere indexate: " + index.length,
+                query ? "Cautare: " + query : "Ultimele 25 fisiere salvate",
+                "",
+                ...(matches.length ? matches.map((item, i) =>
+                    (i + 1) + ". " + item.title + " | " + item.type + " | " + formatDate(item.createdAt) + " | ID: " + item.id
+                ) : ["Nu am gasit fisiere care sa corespunda cautarii."]),
+                "",
+                "Pentru deschidere: /architect arhiva id:<ID>"
+            ].join("\n");
+            return sendText(interaction, report, "etc-architect-arhiva.txt");
         }
 
         if (sub === "istoric") {
