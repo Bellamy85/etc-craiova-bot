@@ -2203,7 +2203,7 @@ client.on(Events.InteractionCreate, async interaction => {
                 }
 
                 const recent = events.slice(-7).reverse().map(event => {
-                    const detail = event.payload?.analysis || event.payload?.reportPreview || event.payload?.task || event.payload?.summary || event.payload?.message || '';
+                    const detail = event.payload?.analysis || event.payload?.review || event.payload?.reportPreview || event.payload?.task || event.payload?.summary || event.payload?.description || event.payload?.message || event.payload?.title || '';
                     const stamp = event.at ? new Date(event.at).toLocaleString('ro-RO') : 'dată necunoscută';
                     return '**' + event.from + ' · ' + event.type + '** — ' + stamp +
                         (detail ? '\n' + String(detail).replace(/\s+/g, ' ').slice(0, 150) : '');
