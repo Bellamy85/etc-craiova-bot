@@ -2180,6 +2180,7 @@ async function proceseazaMesajComunitate(message) {
     }
 }
 
+// Răspunde numai la provocarea explicită ETC Test; nu execută acțiuni administrative.
 client.on(Events.MessageCreate, async message => {
     try {
         await proceseazaMesajComunitate(message);
