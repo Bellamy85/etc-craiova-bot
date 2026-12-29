@@ -41,6 +41,15 @@ const command = new SlashCommandBuilder()
     .addSubcommand(s => s.setName("audit").setDescription("Verifica existenta elementelor din plan"))
     .addSubcommand(s => s.setName("builder").setDescription("Trimite o cerinta tehnica catre ETC Builder")
         .addStringOption(o => o.setName("cerinta").setDescription("Ce trebuie analizat sau pregatit de Builder").setRequired(true).setMaxLength(1000)))
+    .addSubcommand(s => s.setName("construieste").setDescription("Genereaza si aplica un build sigur cu AI")
+        .addStringOption(o => o.setName("cerinta").setDescription("Ce trebuie construit pe server").setRequired(true).setMaxLength(1200)))
+    .addSubcommand(s => s.setName("inspectie").setDescription("Inspecteaza structura si starea permisiunilor"))
+    .addSubcommand(s => s.setName("roluri").setDescription("Afiseaza rolurile serverului"))
+    .addSubcommand(s => s.setName("canale").setDescription("Afiseaza categoriile si canalele serverului"))
+    .addSubcommand(s => s.setName("permisiuni").setDescription("Verifica permisiunile efective ale Architect"))
+    .addSubcommand(s => s.setName("plan").setDescription("Afiseaza planul de configurare curent"))
+    .addSubcommand(s => s.setName("raport").setDescription("Afiseaza ultimul raport de executie"))
+    .addSubcommand(s => s.setName("istoric").setDescription("Afiseaza ultimul rezultat memorat"))
     .addSubcommand(s => s.setName("ajutor").setDescription("Afiseaza comenzile"));
 
 const client = new Client({
@@ -286,6 +295,67 @@ async function audit(guild, data) {
     };
 }
 
+const AI_SAFE_PERMISSIONS = new Set([
+    "ViewChannel", "SendMessages", "ReadMessageHistory", "EmbedLinks",
+    "AttachFiles", "UseApplicationCommands", "Connect", "Speak", "Stream",
+    "SendMessagesInThreads", "CreatePublicThreads", "CreatePrivateThreads",
+    "UseExternalEmojis", "AddReactions"
+]);
+
+function validateGeneratedPlan(input) {
+    const data = validate(input);
+    if (input.updateExisting === true) {
+        throw new Error("Build-ul AI nu poate actualiza automat elemente existente.");
+    }
+    if (data.roles.length + data.categories.length + data.channels.length > 50) {
+        throw new Error("Build-ul AI este prea mare. Limita este 50 de elemente per executie.");
+    }
+    for (const role of data.roles) {
+        for (const permission of role.permissions || []) {
+            if (!AI_SAFE_PERMISSIONS.has(permission)) {
+                throw new Error("Build AI blocat: permisiune de rol nepermisa: " + permission);
+            }
+        }
+    }
+    for (const item of [...data.categories, ...data.channels]) {
+        for (const overwrite of item.overwrites || []) {
+            if (overwrite.target.type !== "role") {
+                throw new Error("Build AI blocat: overwrite-urile pentru membri individuali nu sunt permise.");
+            }
+            for (const permission of [...overwrite.allow, ...overwrite.deny]) {
+                if (!AI_SAFE_PERMISSIONS.has(permission)) {
+                    throw new Error("Build AI blocat: overwrite cu permisiune nepermisa: " + permission);
+                }
+            }
+        }
+    }
+    data.updateExisting = false;
+    return data;
+}
+
+async function publishArchitectEvent(type, payload) {
+    const channel = await client.channels.fetch(ETC_BUS_CHANNEL_ID).catch(() => null);
+    if (!channel || !channel.isTextBased() || !channel.isSendable()) {
+        console.warn("[ETC BUS] Canalul comun nu este accesibil pentru Architect.");
+        return false;
+    }
+    const event = {
+        version: 1,
+        id: randomUUID(),
+        at: new Date().toISOString(),
+        from: "architect",
+        to: "etc-craiova",
+        type,
+        correlationId: null,
+        payload
+    };
+    await channel.send({
+        content: "ETC_BUS_V1 " + JSON.stringify(event),
+        allowedMentions: { parse: [] }
+    });
+    return true;
+}
+
 async function interactionHandler(interaction) {
     if (!interaction.isChatInputCommand() || interaction.commandName !== "architect") return;
 
@@ -293,6 +363,108 @@ async function interactionHandler(interaction) {
         assertFounder(interaction);
         const sub = interaction.options.getSubcommand();
         const guild = await client.guilds.fetch(GUILD_ID);
+
+        if (sub === "construieste") {
+            await interaction.deferReply({ ephemeral: true });
+            const task = interaction.options.getString("cerinta", true).trim();
+            const generated = await generatePlanWithAI(task);
+            const safePlan = validateGeneratedPlan(generated);
+            const result = await executePlan(guild, safePlan, interaction.user.id);
+            lastPlan = safePlan;
+            lastReport = result;
+            const report = reportText(result);
+            await publishArchitectEvent("build_report", {
+                task: task.slice(0, 180),
+                summary: report.slice(0, 1100),
+                createdRoles: result.createdRoles.length,
+                createdCategories: result.createdCategories.length,
+                createdChannels: result.createdChannels.length,
+                warnings: result.warnings.length
+            });
+            await interaction.editReply("**Build AI executat de Architect.**\n" + summary(safePlan) + "\n\n" + report.slice(0, 1300) + "\n\nBuild-ul AI creeaza doar elemente noi si foloseste permisiuni din lista sigura; elementele existente nu sunt modificate.");
+            return;
+        }
+
+        if (sub === "inspectie") {
+            await guild.roles.fetch();
+            await guild.channels.fetch();
+            const me = await guild.members.fetchMe();
+            const categories = guild.channels.cache.filter(channel => channel.type === ChannelType.GuildCategory).size;
+            const textChannels = guild.channels.cache.filter(channel => channel.type === ChannelType.GuildText).size;
+            const voiceChannels = guild.channels.cache.filter(channel => channel.type === ChannelType.GuildVoice).size;
+            await interaction.reply({
+                content: [
+                    "**ETC Architect — inspectie server**",
+                    "Server: " + guild.name,
+                    "Roluri: " + guild.roles.cache.size,
+                    "Categorii: " + categories,
+                    "Canale text: " + textChannels,
+                    "Canale vocale: " + voiceChannels,
+                    "ManageRoles: " + (me.permissions.has(FLAGS.ManageRoles) ? "DA" : "NU"),
+                    "ManageChannels: " + (me.permissions.has(FLAGS.ManageChannels) ? "DA" : "NU"),
+                    "ViewAuditLog: " + (me.permissions.has(FLAGS.ViewAuditLog) ? "DA" : "NU"),
+                    "Administrator: " + (me.permissions.has(FLAGS.Administrator) ? "DA — nu este recomandat" : "NU"),
+                    "Inspectie numai in citire; nu s-au modificat elemente."
+                ].join("\n"),
+                ephemeral: true
+            });
+            return;
+        }
+
+        if (sub === "roluri") {
+            await guild.roles.fetch();
+            const roles = [...guild.roles.cache.values()]
+                .sort((a, b) => b.position - a.position)
+                .slice(0, 30)
+                .map(role => "• " + role.name + " — ID: " + role.id + " — pozitie: " + role.position);
+            await interaction.reply({
+                content: "**Roluri ETC** (" + guild.roles.cache.size + " total)\n" + roles.join("\n"),
+                ephemeral: true
+            });
+            return;
+        }
+
+        if (sub === "canale") {
+            await guild.channels.fetch();
+            const channels = [...guild.channels.cache.values()]
+                .filter(channel => channel.type !== ChannelType.GuildCategory)
+                .sort((a, b) => (a.parent?.position || 0) - (b.parent?.position || 0))
+                .slice(0, 35)
+                .map(channel => "• " + (channel.parent ? channel.parent.name + " / " : "") + "#" + channel.name + " — " + channel.id);
+            await interaction.reply({
+                content: "**Canale ETC** (" + guild.channels.cache.size + " elemente totale)\n" + channels.join("\n"),
+                ephemeral: true
+            });
+            return;
+        }
+
+        if (sub === "permisiuni") {
+            const me = await guild.members.fetchMe();
+            const checks = ["ViewChannel", "SendMessages", "ReadMessageHistory", "EmbedLinks", "AttachFiles", "ManageRoles", "ManageChannels", "ViewAuditLog", "Administrator"];
+            await interaction.reply({
+                content: "**Permisiuni efective ETC Architect**\n" + checks.map(name =>
+                    "• " + name + ": " + (me.permissions.has(FLAGS[name]) ? "DA" : "NU")
+                ).join("\n"),
+                ephemeral: true
+            });
+            return;
+        }
+
+        if (sub === "plan") {
+            if (!plan) throw new Error("Nu exista un plan importat in asteptare.");
+            if (Date.now() > expiresAt) throw new Error("Planul importat a expirat. Importa din nou.");
+            await interaction.reply({ content: "**Plan curent**\n" + summary(plan), ephemeral: true });
+            return;
+        }
+
+        if (sub === "raport" || sub === "istoric") {
+            if (!lastReport) throw new Error("Nu exista inca un raport de executie in memoria procesului.");
+            await interaction.reply({
+                content: "**Ultimul raport Architect**\n" + reportText(lastReport).slice(0, 1700),
+                ephemeral: true
+            });
+            return;
+        }
 
         if (sub === "builder") {
             const task = interaction.options.getString("cerinta", true).trim();
@@ -338,8 +510,12 @@ async function interactionHandler(interaction) {
                     "/architect aplica — executa dupa confirmare.",
                     "/architect audit — verifica elementele.",
                     "/architect builder cerinta: — trimite o cerinta catre ETC Builder.",
+                    "/architect construieste cerinta: — genereaza si aplica un build AI sigur.",
+                    "/architect inspectie — inspecteaza structura serverului.",
+                    "/architect roluri / canale / permisiuni — rapoarte de administrare.",
+                    "/architect plan / raport / istoric — consulta planurile si rezultatele.",
                     "/architect status — verifica botul.",
-                    "Builder analizeaza cerintele; Architect coordoneaza executia Discord.",
+                    "Builder analizeaza; Architect coordoneaza si executa configurarea Discord.",
                     "Nu sterge roluri/canale/categorii. Administrator este interzis. Acces numai Fondator."
                 ].join("\n"),
                 ephemeral: true
@@ -421,6 +597,36 @@ client.on(Events.InteractionCreate, interactionHandler);
 const conversationCooldown = new Map();
 const GROQ_API_KEY = process.env.GROQ_API_KEY || "";
 const GROQ_MODEL = process.env.GROQ_MODEL || "openai/gpt-oss-120b";
+
+async function generatePlanWithAI(task) {
+    if (!GROQ_API_KEY) throw new Error("Lipseste GROQ_API_KEY. AI Architect nu poate genera planul.");
+    const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+        method: "POST",
+        headers: {
+            "Authorization": "Bearer " + GROQ_API_KEY,
+            "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+            model: GROQ_MODEL,
+            temperature: 0.1,
+            max_tokens: 1800,
+            messages: [
+                {
+                    role: "system",
+                    content: "Generezi exclusiv un plan JSON valid pentru ETC Architect. Schema obligatorie: {version:1,updateExisting:false,roles:[],categories:[],channels:[]}. Nu include Markdown sau explicatii in afara JSON. Creeaza doar elemente noi; nu sterge si nu actualiza elemente existente. Maximum 50 de elemente. Permisiuni permise: ViewChannel, SendMessages, ReadMessageHistory, EmbedLinks, AttachFiles, UseApplicationCommands, Connect, Speak, Stream, SendMessagesInThreads, CreatePublicThreads, CreatePrivateThreads, UseExternalEmojis, AddReactions. Overwrite targets numai {type:'role',name:'...'} sau @everyone. Nu acorda Administrator, ManageRoles, ManageChannels, ManageGuild, ManageWebhooks, KickMembers sau BanMembers. Foloseste denumiri si instructiuni in romana."
+                },
+                { role: "user", content: String(task).slice(0, 1200) }
+            ]
+        })
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data?.error?.message || "Groq a raspuns cu HTTP " + response.status);
+    const raw = data.choices?.[0]?.message?.content || "";
+    const match = raw.match(/\{[\s\S]*\}/);
+    if (!match) throw new Error("AI Architect nu a returnat un obiect JSON valid.");
+    try { return JSON.parse(match[0]); }
+    catch { throw new Error("Planul JSON generat de AI nu poate fi citit."); }
+}
 
 async function generateArchitectReply(message) {
     if (!GROQ_API_KEY) {
