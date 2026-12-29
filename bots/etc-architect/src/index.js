@@ -1585,6 +1585,7 @@ async function generateArchitectReply(message) {
         || "Nu am reușit să formulez un răspuns. Încearcă din nou.";
 }
 
+// Răspunde numai la provocarea explicită ETC Test; nu execută acțiuni administrative.
 client.on(Events.MessageCreate, async message => {
     try {
         if (message.author.bot || message.webhookId || !message.content?.trim()) return;
