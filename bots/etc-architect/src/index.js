@@ -727,7 +727,12 @@ client.on(Events.MessageCreate, async message => {
             if (!["task_received", "task_analysis", "task_error"].includes(event.type)) return;
             console.log("[ETC BUS] Raspuns Builder primit:", event.type, event.correlationId || event.id);
             if (event.type === "task_analysis") {
-                const review = await reviewBuilderAnalysis(event);
+                const review = event.payload?.status === "analysis_ready"
+                    ? await reviewBuilderAnalysis(event)
+                    : {
+                        status: event.payload?.status || "analysis_unavailable",
+                        review: event.payload?.message || "Builder a raspuns fara o analiza AI completa."
+                    };
                 await publishArchitectEvent("builder_review", {
                     taskCorrelationId: event.correlationId || event.id,
                     status: review.status,
