@@ -1027,11 +1027,18 @@ async function generatePlanWithAI(guild) {
     const channelIds = new Set(channelSnapshot.map(item => item.id));
     for (const item of data.categories) {
         if (!item.id || !categoryIds.has(item.id)) throw new Error("Protectie: categoria trebuie identificata printr-un ID existent din inventar.");
+        const existing = channels.find(channel => channel.id === item.id);
+        if (!existing || existing.type !== ChannelType.GuildCategory || existing.name !== item.name) {
+            throw new Error("Protectie: ID-ul si numele categoriei nu corespund inventarului real.");
+        }
         if (protectedCategoryIds.has(item.id)) throw new Error("Protectie: CENTRU-BOT-ETC este exclus din reorganizarea automata.");
     }
     for (const item of data.channels) {
         if (!item.id || !channelIds.has(item.id)) throw new Error("Protectie: canalul trebuie identificat printr-un ID existent din inventar.");
         const existing = channels.find(channel => channel.id === item.id);
+        if (!existing || existing.type !== CHANNEL_TYPES[item.type] || existing.name !== item.name) {
+            throw new Error("Protectie: ID-ul, numele si tipul canalului nu corespund inventarului real.");
+        }
         if (protectedChannelIds.has(item.id)) {
             throw new Error("Protectie: canal public/de programari confirmat este exclus din reorganizarea automata.");
         }
