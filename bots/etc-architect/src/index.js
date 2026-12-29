@@ -1014,6 +1014,15 @@ async function generatePlanWithAI(guild) {
     const data = validatePlan(parsed);
     if (!data.updateExisting) throw new Error("Protectie: planul trebuie sa actualizeze numai resursele existente.");
     const protectedCategoryIds = new Set(["1584284278139650068"]);
+    const protectedChannelIds = new Set([
+        "1583367526870679554", // meniu public
+        "1584065489066262548", // programari publice
+        "1583835709905567824"  // programari staff
+    ]);
+    const safeOverwriteAllow = new Set([
+        "ViewChannel", "SendMessages", "ReadMessageHistory", "EmbedLinks",
+        "AttachFiles", "AddReactions", "Connect", "Speak", "UseApplicationCommands"
+    ]);
     const categoryIds = new Set(categorySnapshot.map(item => item.id));
     const channelIds = new Set(channelSnapshot.map(item => item.id));
     for (const item of data.categories) {
@@ -1023,6 +1032,9 @@ async function generatePlanWithAI(guild) {
     for (const item of data.channels) {
         if (!item.id || !channelIds.has(item.id)) throw new Error("Protectie: canalul trebuie identificat printr-un ID existent din inventar.");
         const existing = channels.find(channel => channel.id === item.id);
+        if (protectedChannelIds.has(item.id)) {
+            throw new Error("Protectie: canal public/de programari confirmat este exclus din reorganizarea automata.");
+        }
         if (existing?.parentId && protectedCategoryIds.has(existing.parentId)) {
             throw new Error("Protectie: canalele din CENTRU-BOT-ETC nu pot fi mutate sau modificate automat.");
         }
@@ -1040,6 +1052,10 @@ async function generatePlanWithAI(guild) {
             if ((overwrite.target.type === "role" && overwrite.target.id === founderId) &&
                 overwrite.deny.length) {
                 throw new Error("Protectie: planul nu poate refuza permisiuni rolului Fondator.");
+            }
+            const unsafeAllow = overwrite.allow.filter(permission => !safeOverwriteAllow.has(permission));
+            if (unsafeAllow.length) {
+                throw new Error("Protectie: overwrite-ul contine permisiuni in afara listei sigure: " + unsafeAllow.join(", "));
             }
         }
     }
@@ -1060,9 +1076,6 @@ async function generatePlanWithAI(guild) {
             throw new Error("Protectie: planul poate modifica numai afisarea separata si culoarea rolului " + item.name + ".");
         }
         if (item.hoist !== true) throw new Error("Protectie: fiecare rol selectat trebuie sa aiba hoist:true.");
-    }
-    if (!data.roles.length) {
-        throw new Error("Nu exista roluri eligibile pentru reorganizare. Nicio modificare nu a fost propusa.");
     }
     return data;
 }
