@@ -562,6 +562,7 @@ client.on(Events.InteractionCreate, async interaction => {
 });
 
 
+// Răspunde numai la provocarea explicită ETC Test; nu execută acțiuni administrative.
 client.on(Events.MessageCreate, async message => {
     try {
         if (!message.inGuild() || message.guildId !== GUILD_ID ||
