@@ -903,13 +903,20 @@ async function generatePlanWithAI(guild) {
         hoist: r.hoist, editable: r.editable, managed: r.managed,
         permissions: permissionNames(r.permissions.bitfield)
     }));
+    const overwriteSnapshot = channel => [...(channel.permissionOverwrites?.cache?.values() || [])]
+        .filter(item => item.type === 0)
+        .map(item => ({
+            roleId: item.id,
+            allow: permissionNames(item.allow.bitfield),
+            deny: permissionNames(item.deny.bitfield)
+        }));
     const categorySnapshot = channels.filter(c => c.type === ChannelType.GuildCategory).map(c => ({
-        name: c.name, id: c.id, overwrites: getOverwriteLines(c, guild)
+        name: c.name, id: c.id, overwrites: overwriteSnapshot(c)
     }));
     const channelSnapshot = channels.filter(c => c.type !== ChannelType.GuildCategory).map(c => ({
         name: c.name, id: c.id, type: channelTypeName(c),
         category: c.parent?.name || null, categoryId: c.parentId || null,
-        overwrites: getOverwriteLines(c, guild),
+        overwrites: overwriteSnapshot(c),
         permissionsSynced: typeof c.permissionsLocked === "boolean" ? c.permissionsLocked : null
     }));
 
@@ -1024,6 +1031,18 @@ async function generatePlanWithAI(guild) {
         "1583136575179460638", "1583355483958288488", "1583790789052338218",
         "1584754069921079338", "1585281467884507300"
     ]);
+    const founderId = "1583136575179460638";
+    for (const resource of [...data.categories, ...data.channels]) {
+        for (const overwrite of resource.overwrites || []) {
+            if (overwrite.target.type === "member") {
+                throw new Error("Protectie: planul automat nu poate crea overwrite-uri pentru membri individuali.");
+            }
+            if ((overwrite.target.type === "role" && overwrite.target.id === founderId) &&
+                overwrite.deny.length) {
+                throw new Error("Protectie: planul nu poate refuza permisiuni rolului Fondator.");
+            }
+        }
+    }
     const seenRoleIds = new Set();
     for (const item of data.roles) {
         const matches = roles.filter(role => role.name === item.name);
