@@ -707,6 +707,29 @@ async function preflightPlan(guild, data) {
             if (!parent || parent.type !== ChannelType.GuildCategory) {
                 throw new Error("Preverificare esuata: categoria \"" + item.category + "\" nu exista.");
             }
+            if (protectedCategoryIds.has(parent.id)) {
+                throw new Error("Protectie: canalele nu pot fi mutate in CENTRU-BOT-ETC.");
+            }
+        }
+        for (const overwrite of item.overwrites || []) {
+            if (overwrite.target.type === "member") {
+                throw new Error("Protectie: overwrite-urile pentru membri individuali nu sunt permise in planurile executabile.");
+            }
+            const protectedRoleIds = new Set([
+                "1583136575179460638", "1583355483958288488", "1583790789052338218",
+                "1584754069921079338", "1585281467884507300"
+            ]);
+            if (overwrite.target.type === "role" && protectedRoleIds.has(overwrite.target.id) && overwrite.deny.length) {
+                throw new Error("Protectie: planul nu poate refuza permisiuni rolurilor de conducere ETC.");
+            }
+            const safePermissions = new Set([
+                "ViewChannel", "SendMessages", "ReadMessageHistory", "EmbedLinks",
+                "AttachFiles", "AddReactions", "Connect", "Speak", "UseApplicationCommands"
+            ]);
+            const unsafe = overwrite.allow.filter(permission => !safePermissions.has(permission));
+            if (unsafe.length) {
+                throw new Error("Protectie: permisiuni nesigure in overwrite: " + unsafe.join(", "));
+            }
         }
         checkOverwriteTargets(item.overwrites, "canalul " + item.name);
     }
