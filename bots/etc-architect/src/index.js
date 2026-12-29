@@ -337,7 +337,9 @@ async function interactionHandler(interaction) {
                     "/architect previzualizeaza — verifica planul.",
                     "/architect aplica — executa dupa confirmare.",
                     "/architect audit — verifica elementele.",
+                    "/architect builder cerinta: — trimite o cerinta catre ETC Builder.",
                     "/architect status — verifica botul.",
+                    "Builder analizeaza cerintele; Architect coordoneaza executia Discord.";
                     "Nu sterge roluri/canale/categorii. Administrator este interzis. Acces numai Fondator."
                 ].join("\n"),
                 ephemeral: true
