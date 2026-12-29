@@ -185,6 +185,13 @@ const comenzi = [
     new SlashCommandBuilder()
         .setName('servicii')
         .setDescription('Afișează catalogul de servicii ETC Craiova.')
+        .toJSON(),
+
+    new SlashCommandBuilder()
+        .setName('etc-boti')
+        .setDescription('Memoria comună și starea boților ETC.')
+        .addSubcommand(s => s.setName('memorie').setDescription('Afișează ultimele evenimente primite de la boți.'))
+        .addSubcommand(s => s.setName('status').setDescription('Rezumatul evenimentelor din memoria comună.'))
         .toJSON()
 ];
 
@@ -2171,6 +2178,40 @@ client.on(Events.InteractionCreate, async interaction => {
                     return raspunsPrivat(interaction, 'Această comandă nu este disponibilă pe acest server.');
                 }
                 return interaction.reply(creeazaCatalogServicii());
+            }
+
+            if (interaction.commandName === 'etc-boti') {
+                if (!interaction.guild || interaction.guild.id !== GUILD_ID || interaction.user.id !== interaction.guild.ownerId) {
+                    return raspunsPrivat(interaction, 'Acces permis numai Fondatorului pe serverul ETC.');
+                }
+                let events = [];
+                try {
+                    events = JSON.parse(await fs.readFile(FISIER_MEMORIE_BOTI, 'utf8'));
+                    if (!Array.isArray(events)) events = [];
+                } catch {
+                    events = [];
+                }
+
+                if (interaction.options.getSubcommand() === 'status') {
+                    const counts = {};
+                    for (const event of events) counts[event.from] = (counts[event.from] || 0) + 1;
+                    const summary = Object.entries(counts).map(([bot, count]) => '• ' + bot + ': ' + count).join('\n');
+                    return interaction.reply({
+                        content: '**Memorie comună ETC**\nEvenimente memorate: ' + events.length + '\n' + (summary || 'Nu au fost primite încă evenimente.'),
+                        ephemeral: true
+                    });
+                }
+
+                const recent = events.slice(-10).reverse().map(event => {
+                    const detail = event.payload?.analysis || event.payload?.reportPreview || event.payload?.task || event.payload?.summary || event.payload?.message || '';
+                    const stamp = event.at ? new Date(event.at).toLocaleString('ro-RO') : 'dată necunoscută';
+                    return '**' + event.from + ' · ' + event.type + '** — ' + stamp +
+                        (detail ? '\n' + String(detail).replace(/\s+/g, ' ').slice(0, 220) : '');
+                });
+                return interaction.reply({
+                    content: '**Ultimele evenimente ETC**\n' + (recent.join('\n\n') || 'Memoria comună este încă goală.'),
+                    ephemeral: true
+                });
             }
         }
 
