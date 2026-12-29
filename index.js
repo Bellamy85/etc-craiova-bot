@@ -22,6 +22,7 @@ const {
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { fork } = require('node:child_process');
+const { createEngineClient } = require('./lib/etc-engine-client');
 require('dotenv').config();
 
 // ======================================================
@@ -160,6 +161,13 @@ if (!process.env.GROQ_API_KEY) {
 // CLIENT DISCORD
 // ======================================================
 
+const engineClient = createEngineClient({
+    agent: 'craiova',
+    key: process.env.ETC_ENGINE_CRAIOVA_KEY,
+    baseUrl: process.env.ETC_ENGINE_URL,
+    logger: console
+});
+
 const client = new Client({
     intents: [
         GatewayIntentBits.Guilds,
@@ -182,6 +190,15 @@ const comenzi = [
     new SlashCommandBuilder()
         .setName('servicii')
         .setDescription('Afișează catalogul de servicii ETC Craiova.')
+        .toJSON(),
+
+    new SlashCommandBuilder()
+        .setName('engine')
+        .setDescription('Coordonare internă a agenților ETC')
+        .addSubcommand(s => s.setName('status').setDescription('Verifică legătura cu cei trei agenți specializați'))
+        .addSubcommand(s => s.setName('teste').setDescription('Solicită suita completă de teste ETC Test'))
+        .addSubcommand(s => s.setName('aproba').setDescription('Aprobă o sarcină cu risc ridicat').addStringOption(o => o.setName('id').setDescription('ID-ul sarcinii').setRequired(true)))
+        .addSubcommand(s => s.setName('respinge').setDescription('Respinge o sarcină cu risc ridicat').addStringOption(o => o.setName('id').setDescription('ID-ul sarcinii').setRequired(true)))
         .toJSON(),
 
     new SlashCommandBuilder()
@@ -427,6 +444,25 @@ async function trimiteInCanal(id, mesaj) {
     }
 
     return canal.send(mesaj);
+}
+
+async function proceseazaMesajInternBot(sursaAsteptata, mesaj) {
+    if (!mesaj || mesaj.type !== 'etc:notification') return;
+    if (mesaj.source !== sursaAsteptata || !['architect', 'guardian'].includes(sursaAsteptata)) return;
+
+    const titlu = String(mesaj.title || 'Raport bot ETC').slice(0, 200);
+    const descriere = String(mesaj.description || 'Botul a transmis o notificare fara descriere.').slice(0, 3500);
+    const culoare = Number.isInteger(mesaj.color) ? mesaj.color : 0xD4AF37;
+    const embed = new EmbedBuilder()
+        .setColor(culoare)
+        .setTitle('📡 ' + titlu)
+        .setDescription(descriere)
+        .setTimestamp()
+        .setFooter({ text: 'ETC Craiova • Raport intern de la ' + sursaAsteptata.toUpperCase() });
+
+    const trimis = await trimiteInCanalPrivat('notificari', { embeds: [embed] });
+    if (!trimis) throw new Error('Canalul privat Notificări nu este disponibil.');
+    console.log('[CENTRAL HUB] Raport primit de la ' + sursaAsteptata + ' și transmis în Notificări.');
 }
 
 async function trimiteInCanalPrivat(tip, mesaj) {
@@ -2331,6 +2367,71 @@ async function inregistreazaCuratareChat(interaction, canal, rezultat) {
 // GESTIONARE INTERACȚIUNI
 // ======================================================
 
+async function asteaptaRezultatEngine(taskId, timeoutMs = 45000) {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+        const envelope = await engineClient.getTask(taskId);
+        const task = envelope?.task;
+        if (task && ['succeeded', 'failed', 'rejected'].includes(task.status)) return task;
+        await new Promise(resolve => setTimeout(resolve, 1500));
+    }
+    return { id: taskId, status: 'timeout', error: 'Agentul nu a confirmat sarcina în intervalul permis.' };
+}
+
+async function gestioneazaComandaEngine(interaction) {
+    if (interaction.user.id !== interaction.guild?.ownerId) {
+        return raspunsPrivat(interaction, '⛔ Acces rezervat Fondatorului.');
+    }
+    const subcommand = interaction.options.getSubcommand();
+    if (subcommand === 'aproba' || subcommand === 'respinge') {
+        const id = interaction.options.getString('id', true);
+        const decision = subcommand === 'aproba' ? 'approve' : 'reject';
+        try {
+            const result = await engineClient.decide(id, decision);
+            return raspunsPrivat(interaction, (decision === 'approve' ? '✅ Sarcina aprobată: ' : '⛔ Sarcina respinsă: ') + result.task.id);
+        } catch (error) {
+            return raspunsPrivat(interaction, 'Nu am putut înregistra decizia: ' + error.message);
+        }
+    }
+
+    if (!process.env.ETC_ENGINE_URL || !process.env.ETC_ENGINE_CRAIOVA_KEY) {
+        return raspunsPrivat(interaction, 'Motorul comun nu este configurat încă în FadeHost. Nu am trimis nicio sarcină.');
+    }
+
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+    const targets = subcommand === 'teste'
+        ? [{ agent: 'test', type: 'test_suite' }]
+        : ['architect', 'guardian', 'test'].map(agent => ({ agent, type: 'health_check' }));
+
+    try {
+        const created = await Promise.all(targets.map(item =>
+            engineClient.submitTask(item.agent, item.type, { requested_by: interaction.user.id })
+        ));
+        const results = await Promise.all(created.map(async (envelope, index) => {
+            const task = envelope.task;
+            return { agent: targets[index].agent, task: await asteaptaRezultatEngine(task.id, subcommand === 'teste' ? 90000 : 45000) };
+        }));
+        const lines = results.map(({ agent, task }) => {
+            if (task.status === 'succeeded') {
+                const details = task.result || {};
+                if (agent === 'test') return '🧪 **ETC Test:** ' + (details.passed ?? '—') + ' PASS / ' + (details.failed ?? '—') + ' FAIL.';
+                return '✅ **' + agent.toUpperCase() + ':** răspuns primit.';
+            }
+            return '⚠️ **' + agent.toUpperCase() + ':** ' + (task.status === 'timeout' ? 'fără răspuns în timp util' : (task.error || task.status)) + '.';
+        });
+        const embed = new EmbedBuilder()
+            .setColor(results.every(item => item.task.status === 'succeeded') ? 0x2ECC71 : 0xE67E22)
+            .setTitle(subcommand === 'teste' ? 'ETC ENGINE — SUITA DE TESTE' : 'ETC ENGINE — STATUS AGENȚI')
+            .setDescription(lines.join('\n'))
+            .setTimestamp()
+            .setFooter({ text: 'ETC Craiova • coordonare centrală' });
+        await interaction.editReply({ embeds: [embed] });
+        await trimiteInCanalPrivat('notificari', { embeds: [embed] }).catch(() => {});
+    } catch (error) {
+        await interaction.editReply('Motorul central nu a putut finaliza solicitarea: ' + error.message);
+    }
+}
+
 client.on(Events.InteractionCreate, async interaction => {
     try {
         // ----------------------------------------------
@@ -2338,6 +2439,7 @@ client.on(Events.InteractionCreate, async interaction => {
         // ----------------------------------------------
 
         if (interaction.isChatInputCommand()) {
+            if (interaction.commandName === 'engine') return await gestioneazaComandaEngine(interaction);
             if (interaction.commandName === 'curata-chat') {
                 if (!interaction.guild || interaction.guild.id !== GUILD_ID) {
                     return raspunsPrivat(interaction, 'Această comandă este disponibilă numai pe serverul ETC Craiova.');
@@ -2681,6 +2783,7 @@ client.once(Events.ClientReady, async () => {
 
 let architectProcess = null;
 let architectRestartTimer = null;
+let architectRestartAttempts = 0;
 let architectShuttingDown = false;
 
 function pornesteETCArchitect() {
@@ -2705,15 +2808,29 @@ function pornesteETCArchitect() {
         DISCORD_GUILD_ID: process.env.ARCHITECT_DISCORD_GUILD_ID || '1583092125204218040',
         DISCORD_OWNER_ID: process.env.ARCHITECT_DISCORD_OWNER_ID || '1433505168712012017'
     };
+    // Fiecare agent primește numai propria cheie ETC Engine; cheia Fondatorului rămâne în procesul principal.
+    for (const secretName of [
+        'ETC_ENGINE_CRAIOVA_KEY',
+        'ETC_ENGINE_GUARDIAN_KEY',
+        'ETC_ENGINE_TEST_KEY',
+        'ETC_ENGINE_FOUNDER_KEY'
+    ]) delete architectEnv[secretName];
 
     console.log('[GAZDUIRE COMUNĂ] Pornesc ETC Architect ca proces separat.');
     architectProcess = fork(architectPath, [], {
         cwd: __dirname,
         env: architectEnv,
-        stdio: 'inherit'
+        stdio: ['inherit', 'inherit', 'inherit', 'ipc']
     });
 
     const currentProcess = architectProcess;
+    currentProcess.on('message', mesaj => {
+        // Un mesaj IPC confirmă că procesul copil a trecut de pornirea inițială.
+        architectRestartAttempts = 0;
+        proceseazaMesajInternBot('architect', mesaj).catch(error =>
+            console.error('[CENTRAL HUB] Raport Architect nereușit:', error.message)
+        );
+    });
     currentProcess.on('error', error => {
         console.error('[ETC ARCHITECT] Eroare la pornirea procesului:', error);
     });
@@ -2721,10 +2838,22 @@ function pornesteETCArchitect() {
     currentProcess.on('exit', (code, signal) => {
         if (architectProcess === currentProcess) architectProcess = null;
         console.error(`[ETC ARCHITECT] Proces închis (cod=${code}, semnal=${signal || 'niciunul'}).`);
-        if (architectShuttingDown) return;
+        if (architectShuttingDown || architectRestartTimer) return;
 
-        console.error('[ETC ARCHITECT] Reîncerc pornirea în 15 secunde.');
-        architectRestartTimer = setTimeout(pornesteETCArchitect, 15000);
+        architectRestartAttempts++;
+        const restartDelay = Math.min(
+            5 * 60 * 1000,
+            15000 * (2 ** Math.min(architectRestartAttempts - 1, 4))
+        );
+        console.error(
+            '[ETC ARCHITECT] Reîncerc pornirea în ' +
+            Math.round(restartDelay / 1000) + ' secunde (încercarea ' +
+            architectRestartAttempts + ').'
+        );
+        architectRestartTimer = setTimeout(() => {
+            architectRestartTimer = null;
+            pornesteETCArchitect();
+        }, restartDelay);
         if (typeof architectRestartTimer.unref === 'function') architectRestartTimer.unref();
     });
 }
@@ -2763,7 +2892,8 @@ function pornesteETCGuardian() {
         'PATH', 'HOME', 'TMPDIR', 'TMP', 'TEMP', 'NODE_ENV', 'NODE_OPTIONS',
         'NODE_PATH', 'TZ', 'LANG', 'LC_ALL',
         'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY',
-        'http_proxy', 'https_proxy', 'all_proxy', 'no_proxy'
+        'http_proxy', 'https_proxy', 'all_proxy', 'no_proxy',
+        'ETC_ENGINE_URL', 'ETC_ENGINE_GUARDIAN_KEY'
     ]) {
         if (process.env[key]) guardianEnv[key] = process.env[key];
     }
@@ -2778,10 +2908,15 @@ function pornesteETCGuardian() {
     guardianProcess = fork(guardianPath, [], {
         cwd: __dirname,
         env: guardianEnv,
-        stdio: 'inherit'
+        stdio: ['inherit', 'inherit', 'inherit', 'ipc']
     });
 
     const currentProcess = guardianProcess;
+    currentProcess.on('message', mesaj => {
+        proceseazaMesajInternBot('guardian', mesaj).catch(error =>
+            console.error('[CENTRAL HUB] Raport Guardian nereușit:', error.message)
+        );
+    });
     currentProcess.on('error', error => {
         console.error('[ETC GUARDIAN] Eroare la pornirea procesului:', error);
     });
@@ -2825,6 +2960,7 @@ function opresteGazduireaComuna(signal) {
     if (guardianProcess && !guardianProcess.killed) {
         guardianProcess.kill(signal);
     }
+    engineClient.stop();
     client.destroy();
 }
 
@@ -2834,6 +2970,10 @@ process.once('SIGTERM', () => opresteGazduireaComuna('SIGTERM'));
 client.login(process.env.DISCORD_TOKEN)
     .then(() => {
         console.log('[GAZDUIRE COMUNĂ] ETC Craiova este conectat; verific pornirea celorlalți boți configurați.');
+        engineClient.start(async task => {
+            if (task.task_type === 'health_check') return { agent: 'craiova', online: client.isReady(), botId: client.user?.id || null, guildId: GUILD_ID };
+            throw new Error('Tip de sarcină ETC Craiova necunoscut: ' + task.task_type);
+        });
         pornesteETCArchitect();
         pornesteETCGuardian();
     })

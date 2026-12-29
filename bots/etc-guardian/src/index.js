@@ -19,6 +19,7 @@ const {
 } = require("discord.js");
 const fs = require("node:fs/promises");
 const path = require("node:path");
+const { createEngineClient } = require("../../../lib/etc-engine-client");
 
 const TOKEN = String(process.env.GUARDIAN_DISCORD_TOKEN || "").trim().replace(/^["']|["']$/g, "");
 const CLIENT_ID = process.env.GUARDIAN_DISCORD_CLIENT_ID || "1584738011826880645";
@@ -91,6 +92,13 @@ const client = new Client({
     ]
 });
 
+const engineClient = createEngineClient({
+    agent: "guardian",
+    key: process.env.ETC_ENGINE_GUARDIAN_KEY,
+    baseUrl: process.env.ETC_ENGINE_URL,
+    logger: console
+});
+
 const state = { startedAt: new Date().toISOString(), alerts: 0, lastInspectionAt: null, lastFindings: [] };
 let inspectionRunning = false;
 const recentAlerts = new Map();
@@ -104,6 +112,17 @@ function clip(value, max = 3500) { return String(value || "").slice(0, max); }
 async function sendNotice(title, description, color = 0xD4AF37) {
     const body = "🛡️ **ETC GUARDIAN — " + title + "**\n" + clip(description, 3500);
     console.log("[GUARDIAN] " + title + ": " + clip(description, 1800).replace(/\n/g, " | "));
+    if (typeof process.send === "function" && process.connected) {
+        process.send({
+            type: "etc:notification",
+            source: "guardian",
+            title: "ETC GUARDIAN — " + String(title).slice(0, 160),
+            description: clip(description, 3500),
+            color: Number.isInteger(color) ? color : 0xD4AF37
+        });
+        console.log("[CENTRAL HUB] Alerta transmisă către ETC Craiova prin IPC.");
+        return true;
+    }
     if (!NOTIFICATION_CHANNEL_ID) {
         console.warn("[GUARDIAN] GUARDIAN_NOTIFICATION_CHANNEL_ID nu este configurat; notificarea a ramas in consola.");
         return false;
@@ -563,6 +582,23 @@ client.once(Events.ClientReady, async ready => {
         const rest = new REST({ version: "10" }).setToken(TOKEN);
         await rest.put(Routes.applicationGuildCommands(CLIENT_ID, GUILD_ID), { body: [command.toJSON()] });
         const guild = await ready.guilds.fetch(GUILD_ID);
+        engineClient.start(async task => {
+            if (task.task_type !== "health_check") {
+                throw new Error("Tip de sarcină Guardian necunoscut: " + task.task_type);
+            }
+            const member = await guild.members.fetchMe();
+            return {
+                agent: "guardian",
+                online: client.isReady(),
+                botId: ready.user.id,
+                guildId: guild.id,
+                guildName: guild.name,
+                role: member.roles.highest.name,
+                rolePosition: member.roles.highest.position,
+                alertsObserved: state.alerts,
+                lastInspectionAt: state.lastInspectionAt
+            };
+        });
         const me = await guild.members.fetchMe();
         console.log("ETC GUARDIAN ONLINE: " + ready.user.tag + " | " + guild.name);
         console.log("[GUARDIAN] Aplicatie: " + CLIENT_ID + " | Server: " + GUILD_ID);
@@ -587,6 +623,7 @@ process.on("uncaughtException", error => console.error("[GUARDIAN] Exceptie crit
 
 let shuttingDown = false;
 function shutdown() {
+    engineClient.stop();
     if (shuttingDown) return;
     shuttingDown = true;
     console.log("[GUARDIAN] Oprire controlata.");

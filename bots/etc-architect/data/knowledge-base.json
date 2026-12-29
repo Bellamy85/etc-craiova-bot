@@ -1,0 +1,106 @@
+{
+  "schemaVersion": 1,
+  "title": "Memoria permanentă ETC — Evermore Tattoo Craiova",
+  "language": "ro",
+  "updatedAt": "2026-12-28",
+  "entries": [
+    {
+      "id": "authority",
+      "category": "arhitectura",
+      "title": "Ierarhia oficială ETC",
+      "content": "Fondatorul este autoritatea supremă. Motorul AI comun interpretează cererile, coordonează, execută și verifică. ETC Craiova este coordonatorul central și asistentul comunității. ETC Architect este directorul tehnic pentru configurare și administrare Discord. ETC Guardian conduce monitorizarea și investigațiile de securitate. ETC Test este verificator independent și execută testele automate. Boții sunt personal tehnic, nu membri sau clienți.",
+      "protected": true
+    },
+    {
+      "id": "server",
+      "category": "discord",
+      "title": "Serverul oficial",
+      "content": "Server: Evermore Tattoo Craiova. Guild ID 1583092125204218040. Fondator ID 1433505168712012017. Păstrează structura existentă și inventariază înainte de orice creare. Nu șterge, nu reseta, nu redenumi roluri, categorii sau canale existente fără instrucțiune explicită.",
+      "protected": true
+    },
+    {
+      "id": "channels",
+      "category": "discord",
+      "title": "Canale și categorii ETC",
+      "content": "CENTRU-BOT-ETC privat: 1584284278139650068. Categoria ETC Craiova: 1584063532117401600. Meniu public: 1583367526870679554. Programări publice: 1584065489066262548. Programări staff: 1583835709905567824. Canalul Notificări: 1586052663097696337. Notificările interne de sistem merg în Notificări, nu în Jurnal sau în canale de log specializate. Meniul public și programările publice rămân în afara centrului privat al boților. Nu adăuga canale publice noi fără aprobare explicită.",
+      "protected": true
+    },
+    {
+      "id": "roles",
+      "category": "discord",
+      "title": "Ierarhia rolurilor",
+      "content": "Ordinea țintă: Fondator, Vicepreședinte, Manager ETC, Administrator, Moderator ETC, Staff, Client ETC, Artist, Client fidel, Client, Membru special, Membru, Membru Verificat, Membru test. Fondatorul are autoritate supremă. Vicepreședintele este al doilea proprietar ETC Craiova. Păstrează denumirile exacte, fără duplicate. Rolurile privilegiate și rolurile boților sunt protejate.",
+      "protected": true
+    },
+    {
+      "id": "design",
+      "category": "identitate",
+      "title": "Identitate vizuală și limbă",
+      "content": "Identitate premium negru-auriu-alb. Rol Fondator cu aspect albastru lucios; Membru Verificat verde. Nu folosi coroane în categoria artiștilor. Etichetele și instrucțiunile destinate Fondatorului trebuie să fie în română, cu pași exacți.",
+      "protected": true
+    },
+    {
+      "id": "privacy",
+      "category": "securitate",
+      "title": "Reguli de protecție",
+      "content": "Nu afișa și nu salva tokenuri, parole, chei API sau secrete în memorie, loguri, Discord ori GitHub. Nu publica secretele FadeHost. Nu inventa rezultate. Nu declara o funcție funcțională fără verificare. Protejează rolurile Fondator, Vicepreședinte și rolurile boților. Nu executa ștergeri sau acțiuni ireversibile.",
+      "protected": true
+    },
+    {
+      "id": "architect",
+      "category": "agent",
+      "title": "Responsabilitățile ETC Architect",
+      "content": "ETC Architect trebuie să inspecteze serverul, să configureze permisiuni, categorii și canale lipsă, să atribuie roluri obișnuite de membru/client la cererea Fondatorului, să mențină istoric și să raporteze în Notificări. Trebuie să păstreze resursele existente și să evite duplicatele. Pentru administrare de rutină poate lucra autonom în limitele permisiunilor aprobate; acțiunile distructive, privilegiate sau ireversibile rămân protejate.",
+      "protected": true
+    },
+    {
+      "id": "engine",
+      "category": "infrastructura",
+      "title": "Motorul comun ETC",
+      "content": "URL-ul motorului trebuie să fie HTTPS: https://etc-craiova-hub.fadehost.app/api/engine. Chei distincte, păstrate numai în variabilele private FadeHost: ETC_ENGINE_CRAIOVA_KEY, ETC_ENGINE_ARCHITECT_KEY, ETC_ENGINE_GUARDIAN_KEY, ETC_ENGINE_TEST_KEY și ETC_ENGINE_FOUNDER_KEY. Fiecare agent primește doar propria cheie; cheia Fondatorului rămâne numai în ETC Main. Nu include valorile secrete în repo sau în această memorie. Hub-ul aplică automat migrarea database/migrations/001_etc_engine.sql la pornire.",
+      "protected": true
+    },
+    {
+      "id": "runtime",
+      "category": "infrastructura",
+      "title": "Reguli de verificare și deploy",
+      "content": "Codul salvat în GitHub nu înseamnă că FadeHost rulează deja acea versiune. Confirmă ramura de deploy, starea procesului, conexiunea PostgreSQL, variabilele prezente (doar prezența, niciodată valorile), heartbeat-ul fiecărui agent și rezultatul sarcinilor. Nu combina ramuri divergente orbește și nu suprascrie main. Testează sintaxa și suita automată înainte de a declara reparația completă.",
+      "protected": true
+    },
+    {
+      "id": "bots",
+      "category": "inventar",
+      "title": "Boții principali ETC",
+      "content": "ETC Craiova bot ID 1583784648276967497. ETC Architect app ID 1585273896309882923. ETC Guardian app ID 1584738011826880645; rol ETC Guardian ID 1584754069921079338. ETC Test app ID 1585309285141975062. ETC Manager app ID 1584755166643626068. ETC Assist app IDs 1584764199689654314 și 1584768246630973501. ETC Payments app ID 1584784370655301805. WhatsApp app ID 1585491277393301516. FB Messenger app ID 1585494815938969724. Nu include aplicațiile Aventrix Ro 1560422188073615420 și 1560425988389740636; sunt complet fără legătură cu ETC.",
+      "protected": true
+    },
+    {
+      "id": "workflow",
+      "category": "proceduri",
+      "title": "Ordinea de lucru",
+      "content": "Prioritatea de integrare: ETC Craiova, ETC Architect, ETC Guardian, ETC Test, apoi ceilalți boți. Mai întâi verifică infrastructura și permisiunile, apoi configurarea serverului, apoi testarea independentă. Păstrează rapoarte, erori, decizii, rezultate și pașii de revenire. Nu cere Fondatorului să repete informații deja memorate.",
+      "protected": true
+    },
+    {
+      "id": "architect-memory",
+      "category": "capabilitati",
+      "title": "Memoria permanentă Architect",
+      "content": "Baza de cunoștințe inițială se află în bots/etc-architect/data/knowledge-base.json. La pornire este încărcată în memoria activă. Notele adăugate explicit de Fondator prin /architect memorie continut sunt salvate în bots/etc-architect/src/data/architect-state.json, limitate la ultimele 500 și reîncărcate la restart. Comanda /architect memorie fără text exportă memoria; /architect memorie cu text adaugă o notă. Memoria este folosită ca context pentru asistentul conversațional și poate fi căutată prin sarcina ETC Engine knowledge_query. Nu se salvează secrete.",
+      "protected": true
+    },
+    {
+      "id": "deployment-status",
+      "category": "stare_proiect",
+      "title": "Starea integrării la 28 decembrie 2026",
+      "content": "Hub repo Bellamy85/etc-craiova-hub main include migrarea automată pentru tabelele ETC Engine, însă runtime FadeHost nu a fost verificat din acest mediu. ETC Craiova repo folosește ramura feature/etc-central-coordination-2026-12-28 pentru integrarea centrală; main este divergent și nu trebuie suprascris. ETC Test main a primit agent ETC Engine și verificările automate GitHub Actions au trecut pentru commit b897c2f04b72658615f719528fb95514fbf6215f. ETC Architect are acum health_check și knowledge_query prin motor, dar nu are încă procesatori pentru sarcini de administrare completă. Nu declara deploy sau conectare live până nu există heartbeat și verificare în FadeHost.",
+      "protected": true
+    },
+    {
+      "id": "deployment-branches",
+      "category": "infrastructura",
+      "title": "Ramuri și modificări recente",
+      "content": "ETC Craiova branch feature/etc-central-coordination-2026-12-28 include generatorul de configurare Architect, diagnostic sigur pentru cheile motorului și suportul pentru memoria permanentă. Commit-uri relevante: ff2151512453217a9d9a5abdf05341adf336b1b6, aa9965a68e1d75061c3cd9672b76073421f559ba, 08913cd023656441c1ca4423b4aae17dcc225002, f4d72a150741b7379e986fc082eb1bd2c612a27b, b9e723848ccff111bfdc921ecaa58f199de733b6, 0c6c0cbec142ea8b14573944a6ec1f013f1ec237, 2b1f3e5c9ae9e8ec23bf5d20663fd9bd0c3a2f48, 3d59e83218d3be9ff83a698d2101e0f6f0244c98. Nu presupune că FadeHost deployează această ramură automat.",
+      "protected": true
+    }
+  ]
+}

@@ -2,6 +2,7 @@ require("dotenv").config();
 
 const fs = require("node:fs/promises");
 const path = require("node:path");
+const { createEngineClient } = require("../../../lib/etc-engine-client");
 const crypto = require("node:crypto");
 
 const {
@@ -49,6 +50,8 @@ if (!Number.isFinite(APPROVAL_MS) || APPROVAL_MS < 60000) {
 
 const DATA_DIR = path.join(__dirname, "data");
 const STATE_FILE = path.join(DATA_DIR, "architect-state.json");
+const KNOWLEDGE_FILE = path.join(__dirname, "..", "data", "knowledge-base.json");
+let projectKnowledge = [];
 
 // Canalul privat pentru jurnalul automat ETC Architect.
 const NOTIFICATION_CHANNEL_ID =
@@ -93,6 +96,8 @@ const command = new SlashCommandBuilder()
     .addSubcommand(s => s.setName("aprobare").setDescription("Afiseaza butoanele APROBA si RESPINGE"))
     .addSubcommand(s => s.setName("aplica").setDescription("Executa numai planul aprobat de Fondator"))
     .addSubcommand(s => s.setName("istoric").setDescription("Afiseaza istoricul actiunilor Architect"))
+    .addSubcommand(s => s.setName("memorie").setDescription("Afiseaza sau salveaza memoria permanenta ETC")
+        .addStringOption(o => o.setName("continut").setDescription("Textul care trebuie memorat permanent").setMaxLength(3000).setRequired(false)))
     .addSubcommand(s => s.setName("diagnostic").setDescription("Verifica starea tehnica si permisiunile botului"))
     .addSubcommand(s => s.setName("securitate").setDescription("Executa auditul de securitate si riscurile serverului"))
     .addSubcommand(s => s.setName("membri").setDescription("Inventariaza membrii si rolurile lor"))
@@ -111,6 +116,13 @@ const architectIntents = [
 if (process.env.ARCHITECT_ENABLE_GUILD_MEMBERS_INTENT === "true") architectIntents.push(GatewayIntentBits.GuildMembers);
 const client = new Client({ intents: architectIntents, partials: [Partials.Channel] });
 
+const engineClient = createEngineClient({
+    agent: "architect",
+    key: process.env.ETC_ENGINE_ARCHITECT_KEY,
+    baseUrl: process.env.ETC_ENGINE_URL,
+    logger: console
+});
+
 const state = {
     pendingPlan: null,
     expiresAt: 0,
@@ -118,11 +130,33 @@ const state = {
     lastPlan: null,
     lastReport: null,
     lastInspectionAt: null,
-    history: []
+    history: [],
+    memories: []
 };
 
 function nowIso() {
     return new Date().toISOString();
+}
+
+async function retryUntilAvailable(operation, label) {
+    let attempt = 0;
+    while (true) {
+        try {
+            const result = await operation();
+            if (attempt > 0) {
+                console.log("[RECUPERARE] " + label + " a reușit după " + attempt + " reîncercări.");
+            }
+            return result;
+        } catch (error) {
+            attempt++;
+            const delay = Math.min(5 * 60 * 1000, 5000 * (2 ** Math.min(attempt - 1, 6)));
+            console.error(
+                "[RECUPERARE] " + label + " nu este disponibil (încercarea " + attempt +
+                "). Reîncerc în " + Math.round(delay / 1000) + " secunde. Motiv: " + error.message
+            );
+            await new Promise(resolve => setTimeout(resolve, delay));
+        }
+    }
 }
 
 function formatDate(value) {
@@ -132,12 +166,49 @@ function formatDate(value) {
     return date.toLocaleString("ro-RO", { timeZone: "Europe/Berlin" });
 }
 
+function redactSensitiveText(value) {
+    const text = String(value || "").trim();
+    const patterns = [
+        /(?:discord|bot)?_?token\s*[:=]\s*\S+/iu,
+        /(?:api[_ -]?key|secret|password|parola|cheie)\s*[:=]\s*\S+/iu,
+        /Bearer\s+\S+/iu,
+        /-----BEGIN [A-Z ]+PRIVATE KEY-----/u
+    ];
+    return patterns.some(pattern => pattern.test(text)) ? null : text;
+}
+
+function getKnowledgeContext() {
+    const dynamic = state.memories.map(item => ({
+        category: item.category || "nota",
+        title: item.title || "Memorie Fondator",
+        content: item.content
+    }));
+    return [...projectKnowledge, ...dynamic]
+        .map(item => "[" + item.category + "] " + item.title + ": " + item.content)
+        .join("\n")
+        .slice(0, 12000);
+}
+
 function addHistory(action, details = {}) {
     state.history.unshift({ at: nowIso(), action, details });
     state.history = state.history.slice(0, 100);
 }
 
 async function notifyChannel(content, attachmentText = null, fileName = "etc-architect-raport.txt") {
+    const continutRaport = attachmentText === null
+        ? String(content)
+        : String(content) + "\n\n" + String(attachmentText);
+    if (typeof process.send === "function" && process.connected) {
+        process.send({
+            type: "etc:notification",
+            source: "architect",
+            title: "ETC ARCHITECT — RAPORT",
+            description: continutRaport.slice(0, 3500),
+            color: 0xD4AF37
+        });
+        console.log("[CENTRAL HUB] Raport transmis către ETC Craiova prin IPC.");
+        return true;
+    }
     try {
         const channel = await client.channels.fetch(NOTIFICATION_CHANNEL_ID);
 
@@ -183,6 +254,7 @@ async function loadState() {
         state.lastReport = saved.lastReport || null;
         state.lastInspectionAt = saved.lastInspectionAt || null;
         state.history = Array.isArray(saved.history) ? saved.history.slice(0, 100) : [];
+        state.memories = Array.isArray(saved.memories) ? saved.memories : [];
 
         if (state.pendingPlan && Date.now() > state.expiresAt) {
             state.pendingPlan = null;
@@ -193,6 +265,85 @@ async function loadState() {
         }
     } catch (error) {
         if (error.code !== "ENOENT") console.error("Nu am putut citi istoricul Architect:", error);
+    }
+    try {
+        const knowledge = JSON.parse(await fs.readFile(KNOWLEDGE_FILE, "utf8"));
+        projectKnowledge = Array.isArray(knowledge.entries) ? knowledge.entries.filter(item =>
+            item && typeof item.title === "string" && typeof item.content === "string"
+        ) : [];
+        console.log("[MEMORIE] Baza ETC încărcată:", projectKnowledge.length, "înregistrări.");
+    } catch (error) {
+        projectKnowledge = [];
+        console.error("[MEMORIE] Nu am putut încărca baza de cunoștințe:", error.message);
+    }
+}
+
+let memorySyncInProgress = false;
+let memorySyncTimer = null;
+let memoryStoreStatus = "ne verificat";
+
+async function syncPersistentMemory() {
+    if (memorySyncInProgress) return false;
+    memorySyncInProgress = true;
+    try {
+        const remoteEntries = [];
+        let offset = 0;
+        let total = 0;
+        do {
+            const page = await engineClient.getMemory({ limit: 500, offset });
+            if (!page || !Array.isArray(page.entries)) {
+                throw new Error("Hub a returnat un răspuns invalid pentru memoria Architect.");
+            }
+            total = Number(page.total || 0);
+            remoteEntries.push(...page.entries);
+            offset += page.entries.length;
+            if (page.entries.length === 0 || offset >= total) break;
+        } while (offset < total);
+
+        const localById = new Map(state.memories.map(item => [String(item.id), item]));
+        for (const item of remoteEntries) {
+            if (!localById.has(String(item.id))) {
+                const normalized = {
+                    id: String(item.id),
+                    category: item.category || "nota_fondator",
+                    title: item.title || "Notă ETC",
+                    content: item.content || "",
+                    createdAt: item.created_at || nowIso(),
+                    createdBy: item.created_by || "founder"
+                };
+                state.memories.push(normalized);
+                localById.set(normalized.id, normalized);
+            }
+        }
+
+        const remoteIds = new Set(remoteEntries.map(remote => String(remote.id)));
+        let uploaded = 0;
+        for (const item of state.memories) {
+            if (remoteIds.has(String(item.id))) continue;
+            await engineClient.saveMemory({
+                id: item.id,
+                category: item.category || "nota_fondator",
+                title: item.title || "Notă ETC",
+                content: item.content,
+                created_by: item.createdBy || item.created_by || OWNER_ID
+            });
+            uploaded++;
+        }
+
+        state.memories.sort((a, b) =>
+            new Date(a.createdAt || a.created_at || 0).getTime() -
+            new Date(b.createdAt || b.created_at || 0).getTime()
+        );
+        await saveState();
+        memoryStoreStatus = "conectată";
+        console.log("[MEMORIE] Hub sincronizat. Înregistrări: " + state.memories.length + "; note încărcate: " + uploaded + ".");
+        return true;
+    } catch (error) {
+        memoryStoreStatus = "în așteptare";
+        console.error("[MEMORIE] Sincronizarea PostgreSQL nu a reușit; notele locale au fost păstrate:", error.message);
+        return false;
+    } finally {
+        memorySyncInProgress = false;
     }
 }
 
@@ -844,6 +995,7 @@ async function showHelp(interaction) {
         "/architect boti — inventariaza toti botii, inclusiv offline (necesita Server Members Intent).",
         "/architect atribuie-rol — atribuie numai roluri obisnuite de membru/client, la cererea Fondatorului.",
         "",
+        "/architect memorie — afiseaza memoria permanenta; adauga text pentru a salva o nota ETC.",
         "PROTECTII: numai Fondatorul; fara Administrator; fara stergeri; rolurile privilegiate si cele ale botilor sunt protejate; modificarile structurale folosesc plan, previzualizare si aprobare.",
         "NOTA: pentru inventarul complet activeaza ARCHITECT_ENABLE_GUILD_MEMBERS_INTENT=true si Server Members Intent in Developer Portal."
     ].join("\n");
@@ -911,29 +1063,31 @@ async function generatePlanWithAI(guild) {
         "ETC Security este responsabil de acordarea rolului Membru Verificat dupa verificare. Canalul de verificare existent trebuie pastrat.",
         "Canalele de securitate: canal comun alerte-securitate, canal ETC Guardian, canal ETC Security. Nu crea duplicate daca exista deja.",
         "Sistemele existente de programari, tichete, suport si meniuri trebuie pastrate; nu le recrea daca exista.",
-        "CERINTA: reorganizeaza vizual rolurile EXISTENTE, fara sa creezi roluri, categorii sau canale.",
-        "Scop: grupuri distincte in lista de membri Discord pentru gradele existente, staff, membri/playeri, clienti si rolurile botilor deja atribuite.",
-        "Pastreaza identitatea premium: negru/auriu/alb; Fondator albastru; verificat verde. Nu schimba culorile rolurilor protejate.",
-        "Nu schimba numele, permisiunile, mentionabilitatea sau pozitia niciunui rol. Singurele campuri permise sunt hoist:true si color pentru rolurile eligibile.",
-        "Nu atinge rolurile cu ID-urile 1583136575179460638, 1583355483958288488, 1583790789052338218, 1584754069921079338 sau 1585281467884507300.",
-        "Nu atinge roluri managed, roluri ne-editabile, roluri aflate la acelasi nivel sau deasupra rolului Architect si roluri cu nume duplicate.",
-        "Nu modifica permisiuni, overwrite-uri, categorii, canale, sisteme de programari, tichete, verificare sau acces privat.",
+        "CERINTA: configureaza structura operationala ETC folosind numai resursele care lipsesc din inventarul real.",
+        "Pastreaza toate rolurile, categoriile, canalele, programarile, tichetele, meniurile si verificarile existente.",
+        "Nu crea roluri noi si nu modifica niciun rol. Nu schimba permisiunile globale ale serverului.",
+        "Identifica numai categoriile si canalele ETC strict necesare care lipsesc. Include canale in categoriile existente cand este cazul.",
+        "Pastreaza CENTRU-BOT-ETC privat: acces doar Fondator si botii ETC autorizati; niciun client/membru nu primeste acces.",
+        "Notificarile interne ale sistemului merg in canalul Notificari existent, nu in Jurnal si nu in canale publice.",
+        "Pastreaza separat meniul public si programarile publice; nu le muta in categoria privata a botilor.",
+        "Nu atinge rolurile protejate cu ID-urile 1583136575179460638, 1583355483958288488, 1583790789052338218, 1584754069921079338 sau 1585281467884507300.",
+        "Nu crea canale publice noi. Orice canal operational nou trebuie sa fie privat si justificat de functiile ETC.",
+        "Nu modifica overwrite-urile existente si nu modifica nicio resursa existenta; doar adauga resurse lipsa cu permisiuni explicite restrictive.",
         "Nu acorda si nu retrage roluri membrilor. Nu bana, nu da kick si nu sterge nimic."
     ].join("\n");
 
     const prompt = [
         "Genereaza un plan JSON pentru ETC Architect, pe baza blueprint-ului si inventarului REAL de mai jos.",
         "Raspunde exclusiv cu un obiect JSON valid, fara markdown si fara explicatii.",
-        "Schema obligatorie: {version:1, updateExisting:true, roles:[], categories:[], channels:[]}.",
-        "Returneaza EXCLUSIV roluri deja existente, cu numele exact din inventar. Fiecare rol trebuie sa aiba hoist:true.",
-        "categories si channels trebuie sa fie liste goale. Nu crea si nu actualiza categorii sau canale.",
-        "Nu include ID-uri inventate. Nu modifica numele, permisiunile, mentionable sau pozitia rolurilor.",
-        "Campurile permise pentru fiecare rol sunt name, hoist:true si optional color HEX.",
-        "Alege numai roluri cu nume unice, editable:true, managed:false si pozitie sub rolul Architect.",
-        "Exclude toate rolurile protejate enumerate in blueprint. Exclude @everyone si orice rol de integrare.",
-        "Pastreaza culorile premium existente unde sunt deja potrivite; Fondator ramane albastru, Membru Verificat verde, iar rolurile operationale pot folosi auriu/alb/negru.",
-        "Nu include roluri care nu au membri sau a caror categorie nu poate fi dedusa clar din nume.",
-        "Daca nu exista roluri eligibile, returneaza liste goale. Nu inventa si nu duplica roluri.",
+        "Schema obligatorie: {version:1, updateExisting:false, roles:[], categories:[], channels:[]}.",
+        "roles trebuie sa fie lista goala: nu crea si nu modifica roluri.",
+        "Returneaza numai categorii si canale care lipsesc. Verifica numele exact si tipul in inventar pentru a evita duplicatele.",
+        "Pentru canalele noi foloseste category cu numele exact sau ID-ul categoriei existente ori incluse in plan.",
+        "Fiecare categorie/canal nou trebuie sa aiba overwrites explicite: @everyone DENY ViewChannel si acces ALLOW numai rolurilor ETC autorizate care exista in inventar.",
+        "Nu inventa ID-uri sau nume de roluri. Nu acorda acces general membrilor, clientilor sau artistilor la categoria privata a botilor.",
+        "Nu include canale publice. Nu modifica nicio categorie sau canal existenta; updateExisting trebuie sa ramana false.",
+        "Nu crea resurse deja prezente. Daca nu lipseste nimic, returneaza liste goale.",
+        "Limita: maximum 150 elemente. Nu sterge, nu redenumi, nu muta si nu modifica resurse existente.",
         "Blueprint ETC:\n" + blueprint,
         "INVENTAR REAL DISCORD:\n" + JSON.stringify({
             server: { id: guild.id, name: guild.name },
@@ -984,10 +1138,8 @@ async function generatePlanWithAI(guild) {
     catch { throw new Error("AI-ul nu a returnat JSON valid. Nu s-a creat niciun plan."); }
 
     const data = validatePlan(parsed);
-    if (!data.updateExisting) throw new Error("Protectie: planul trebuie sa actualizeze numai rolurile existente.");
-    if (data.categories.length || data.channels.length) {
-        throw new Error("Protectie: reorganizarea premium nu poate modifica categorii sau canale.");
-    }
+    if (data.updateExisting) throw new Error("Protectie: generatorul de configurare poate adauga numai resurse lipsa; updateExisting trebuie sa fie false.");
+    if (data.roles.length) throw new Error("Protectie: generatorul de configurare nu poate crea sau modifica roluri.");
     const protectedRoleIds = new Set([
         "1583136575179460638", "1583355483958288488", "1583790789052338218",
         "1584754069921079338", "1585281467884507300"
@@ -1505,6 +1657,40 @@ async function interactionHandler(interaction) {
             return replyPrivate(interaction, "Rolul " + role.name + " a fost atribuit lui " + user.tag + ". Discord a confirmat atribuirea.");
         }
 
+        if (sub === "memorie") {
+            const content = interaction.options.getString("continut");
+            if (content) {
+                const safeContent = redactSensitiveText(content);
+                if (!safeContent) return replyPrivate(interaction, "Memoria a fost respinsă: textul pare să conțină o cheie, parolă sau un token. Nu salva secrete.");
+                state.memories.push({
+                    id: crypto.randomUUID(),
+                    category: "nota_fondator",
+                    title: "Notă ETC",
+                    content: safeContent,
+                    createdAt: nowIso(),
+                    createdBy: interaction.user.id
+                });
+                addHistory("memorie_adaugata", { characters: safeContent.length });
+                await saveState();
+                const synced = await syncPersistentMemory();
+                await notifyChannel(
+                    "🧠 ETC Architect — memorie actualizată.\n" +
+                    (synced ? "Notă salvată în PostgreSQL ETC Hub și în copia locală."
+                        : "Notă salvată local; sincronizarea cu PostgreSQL ETC Hub este în așteptare.")
+                );
+                return replyPrivate(
+                    interaction,
+                    synced
+                        ? "Informația a fost salvată în memoria permanentă PostgreSQL din ETC Hub și în copia locală."
+                        : "Informația a fost salvată local. Hub nu este disponibil acum; Architect va reîncerca automat sincronizarea."
+                );
+            }
+            const report = "ETC ARCHITECT — MEMORIE PERMANENTĂ\n\n" +
+                "Bază de proiect: " + projectKnowledge.length + " înregistrări.\n" +
+                "Note Fondator: " + state.memories.length + ".\n\n" + getKnowledgeContext();
+            return sendText(interaction, report, "etc-architect-memorie.txt");
+        }
+
         if (sub === "istoric") {
             const entries = state.history.slice(0, 25);
             const report = [
@@ -1563,7 +1749,7 @@ async function generateArchitectReply(message) {
             messages: [
                 {
                     role: "system",
-                    content: "Ești ETC Architect, asistentul tehnic al comunității Evermore Tattoo Craiova. Răspunde în limba română, clar, util și politicos. Ajută cu întrebări, explicații și administrarea serverului. Nu pretinde că ai executat acțiuni pe Discord fără confirmare tehnică. Nu dezvălui tokenuri, chei, date private sau conversații din alte canale. Nu executa modificări administrative doar pe baza unui mesaj; cere aprobarea explicită a Fondatorului. Pentru funcțiile administrative folosește comenzile /architect. Nu inventa capabilități."
+                    content: "Ești ETC Architect, asistentul tehnic al comunității Evermore Tattoo Craiova. Răspunde în limba română, clar, util și politicos. Folosește memoria permanentă de proiect de mai jos ca sursă prioritară pentru ierarhie, roluri, canale, ID-uri și reguli ETC. Nu cere Fondatorului să repete informații deja memorate. Nu pretinde că ai executat acțiuni pe Discord fără confirmare tehnică. Nu dezvălui tokenuri, chei, date private sau conversații din alte canale. Nu executa modificări administrative doar pe baza unui mesaj; folosește funcțiile administrative autorizate și protejează acțiunile distructive/ireversibile. Nu inventa capabilități.\n\nMEMORIE PERMANENTĂ ETC:\n" + getKnowledgeContext()
                 },
                 ...history.slice(-6),
                 { role: "user", content: message.content.slice(0, 2000) }
@@ -1585,8 +1771,9 @@ async function generateArchitectReply(message) {
 client.on(Events.MessageCreate, async message => {
     try {
         if (message.author.bot || message.webhookId || !message.content?.trim()) return;
-        // In server, Architect raspunde numai la mentionare directa; in DM este adresat explicit.
-        if (message.inGuild() && (!client.user || !message.mentions.has(client.user.id))) return;
+        // În server, numai ETC Craiova comunică public cu membrii și clienții.
+        // Architect rămâne disponibil în DM, iar rapoartele sale sunt rutate intern prin IPC.
+        if (message.inGuild()) return;
         if (message.inGuild() && message.channelId === NOTIFICATION_CHANNEL_ID) return;
 
         const cooldownKey = message.channel.id + ":" + message.author.id;
@@ -1610,12 +1797,54 @@ client.on(Events.MessageCreate, async message => {
 client.once(Events.ClientReady, async ready => {
     try {
         const rest = new REST({ version: "10" }).setToken(TOKEN);
-        await rest.put(Routes.applicationGuildCommands(CLIENT_ID, GUILD_ID), {
-            body: [command.toJSON()]
+        await retryUntilAvailable(
+            () => rest.put(Routes.applicationGuildCommands(CLIENT_ID, GUILD_ID), {
+                body: [command.toJSON()]
+            }),
+            "înregistrarea comenzilor Discord"
+        );
+        const guild = await retryUntilAvailable(
+            () => ready.guilds.fetch(GUILD_ID),
+            "conectarea la serverul ETC"
+        );
+        await syncPersistentMemory();
+        if (!memorySyncTimer) {
+            memorySyncTimer = setInterval(() => {
+                syncPersistentMemory().catch(error =>
+                    console.error("[MEMORIE] Reîncercare neașteptată eșuată:", error.message)
+                );
+            }, 5 * 60 * 1000);
+            memorySyncTimer.unref?.();
+        }
+        engineClient.start(async task => {
+            if (task.task_type === "health_check") {
+                const me = await guild.members.fetchMe();
+                return {
+                    agent: "architect",
+                    online: client.isReady(),
+                    botId: ready.user.id,
+                    guildId: guild.id,
+                    guildName: guild.name,
+                    role: me.roles.highest.name,
+                    rolePosition: me.roles.highest.position,
+                    permissions: me.permissions.toArray(),
+                    knowledgeEntries: projectKnowledge.length + state.memories.length,
+                    memoryStore: memoryStoreStatus
+                };
+            }
+            if (task.task_type === "knowledge_query") {
+                const query = String(task.payload?.query || "").toLocaleLowerCase("ro-RO").trim();
+                if (!query) throw new Error("Lipsește termenul de căutare în memoria Architect.");
+                const results = [...projectKnowledge, ...state.memories]
+                    .filter(item => (item.title + " " + item.category + " " + item.content).toLocaleLowerCase("ro-RO").includes(query))
+                    .slice(0, 10)
+                    .map(item => ({ title: item.title, category: item.category, content: item.content }));
+                return { agent: "architect", matches: results.length, results };
+            }
+            throw new Error("Tip de sarcină Architect necunoscut: " + task.task_type);
         });
-        const guild = await ready.guilds.fetch(GUILD_ID);
         console.log("ETC ARCHITECT ONLINE: " + ready.user.tag + " | " + guild.name);
-        console.log("Comenzi slash inregistrate: status, ajutor, inspectie, roluri, canale, permisiuni, audit, raport, genereaza, importa, plan, previzualizeaza, aprobare, aplica, istoric, diagnostic, securitate, membri, boti, atribuie-rol.");
+        console.log("Comenzi slash inregistrate: status, ajutor, inspectie, roluri, canale, permisiuni, audit, raport, genereaza, importa, plan, previzualizeaza, aprobare, aplica, istoric, memorie, diagnostic, securitate, membri, boti, atribuie-rol.");
         console.log("Executie numai dupa aprobarea explicita a Fondatorului.");
 
         await notifyChannel(
@@ -1639,10 +1868,20 @@ client.once(Events.ClientReady, async ready => {
     }
 });
 
+process.once("SIGINT", () => {
+    engineClient.stop();
+    if (memorySyncTimer) clearInterval(memorySyncTimer);
+});
+process.once("SIGTERM", () => {
+    engineClient.stop();
+    if (memorySyncTimer) clearInterval(memorySyncTimer);
+});
+
 client.on(Events.Error, error => console.error("Discord error:", error));
 
 (async () => {
     await loadState();
+    await syncPersistentMemory();
     client.login(TOKEN).catch(error => {
         console.error("Autentificare ETC Architect esuata:", error);
         process.exit(1);
