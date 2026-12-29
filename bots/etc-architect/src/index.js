@@ -589,16 +589,30 @@ function colorValue(color) {
 }
 
 function planSummary(data) {
+    const overwriteSummary = item => (item.overwrites || []).map(rule =>
+        "    • " + (rule.target.name || rule.target.id) +
+        " | ALLOW: " + (rule.allow.join(", ") || "—") +
+        " | DENY: " + (rule.deny.join(", ") || "—")
+    ).join("\n");
+    const categoryLines = data.categories.map(item =>
+        "- " + item.name + " [" + (item.id || "fara ID") + "]" +
+        (overwriteSummary(item) ? "\n" + overwriteSummary(item) : "")
+    );
+    const channelLines = data.channels.map(item =>
+        "- #" + item.name + " [" + (item.id || "fara ID") + "]" +
+        (item.category ? " → categoria " + item.category : "") +
+        (overwriteSummary(item) ? "\n" + overwriteSummary(item) : "")
+    );
     return [
         "PLAN ETC ARCHITECT",
         "Roluri: " + data.roles.length,
-        "Categorii: " + data.categories.length,
-        "Canale: " + data.channels.length,
+        "Categorii actualizate: " + data.categories.length,
+        "Canale actualizate/mutate: " + data.channels.length,
         "Actualizeaza elementele existente: " + (data.updateExisting ? "DA" : "NU"),
-        "Stergerea elementelor existente: NU este permisa.",
+        "Creare resurse noi: NU | Stergere resurse: NU",
         data.roles.length ? "\nRoluri: " + data.roles.map(x => x.name).join(", ") : "",
-        data.categories.length ? "\nCategorii: " + data.categories.map(x => x.name).join(", ") : "",
-        data.channels.length ? "\nCanale: " + data.channels.map(x => x.name).join(", ") : ""
+        categoryLines.length ? "\nCATEGORII SI REGULI:\n" + categoryLines.join("\n") : "",
+        channelLines.length ? "\nCANALE, DESTINATII SI REGULI:\n" + channelLines.join("\n") : ""
     ].filter(Boolean).join("\n");
 }
 
