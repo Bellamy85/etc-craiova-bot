@@ -90,7 +90,7 @@ const command = new SlashCommandBuilder()
     .addSubcommand(s => s.setName("genereaza").setDescription("Genereaza cu AI un plan JSON pe baza serverului real"))
     .addSubcommand(s => s.setName("plan").setDescription("Afiseaza planul de configurare importat"))
     .addSubcommand(s => s.setName("previzualizeaza").setDescription("Arata planul fara sa modifice serverul"))
-    .addSubcommand(s => s.setName("aprobare").setDescription("Afiseaza butoanele APROBA si RESPINGE"))
+    .addSubcommand(s => s.setName("aprobare").setDescription("Afiseaza butoanele de aprobare si aplicare a planului"))
     .addSubcommand(s => s.setName("aplica").setDescription("Executa numai planul aprobat de Fondator"))
     .addSubcommand(s => s.setName("istoric").setDescription("Afiseaza istoricul actiunilor Architect"))
     .addSubcommand(s => s.setName("diagnostic").setDescription("Verifica starea tehnica si permisiunile botului"))
@@ -659,8 +659,11 @@ async function preflightPlan(guild, data) {
     const plannedCategoryNames = new Set(data.categories.map(item => item.name));
 
     for (const item of data.roles) {
-        const existing = roles.find(role => role.name === item.name);
-        if (existing && data.updateExisting && !existing.editable) {
+        const matches = roles.filter(role => role.name === item.name);
+        if (matches.length !== 1) {
+            throw new Error("Protectie: rolul trebuie sa existe o singura data; nu se creeaza roluri noi: " + item.name);
+        }
+        if (!matches[0].editable) {
             throw new Error("Preverificare esuata: rolul \"" + item.name + "\" nu poate fi administrat de bot. Verifica ierarhia.");
         }
     }
@@ -674,17 +677,28 @@ async function preflightPlan(guild, data) {
         }
     }
 
+    const protectedCategoryIds = new Set(["1584284278139650068"]);
+    const protectedChannelIds = new Set([
+        "1583367526870679554", "1584065489066262548", "1583835709905567824"
+    ]);
+
     for (const item of data.categories) {
-        const existing = channels.find(c => c.type === ChannelType.GuildCategory && (item.id ? c.id === item.id : c.name === item.name));
-        if (existing && data.updateExisting && !existing.manageable) {
-            throw new Error("Preverificare esuata: categoria \"" + item.name + "\" nu poate fi administrata de bot.");
-        }
+        if (!item.id) throw new Error("Protectie: fiecare categorie trebuie identificata prin ID; nu se creeaza categorii noi.");
+        const existing = channels.find(c => c.type === ChannelType.GuildCategory && c.id === item.id);
+        if (!existing || existing.name !== item.name) throw new Error("Protectie: categoria nu corespunde inventarului real: " + item.name);
+        if (protectedCategoryIds.has(existing.id)) throw new Error("Protectie: CENTRU-BOT-ETC este exclus din executie.");
+        if (!existing.manageable) throw new Error("Preverificare esuata: categoria \"" + item.name + "\" nu poate fi administrata de bot.");
         checkOverwriteTargets(item.overwrites, "categoria " + item.name);
     }
 
     for (const item of data.channels) {
-        const existing = channels.find(c => c.type === CHANNEL_TYPES[item.type] && (item.id ? c.id === item.id : c.name === item.name));
-        if (existing && data.updateExisting && !existing.manageable) {
+        if (!item.id) throw new Error("Protectie: fiecare canal trebuie identificat prin ID; nu se creeaza canale noi.");
+        const existing = channels.find(c => c.type === CHANNEL_TYPES[item.type] && c.id === item.id);
+        if (!existing || existing.name !== item.name) throw new Error("Protectie: canalul nu corespunde inventarului real: " + item.name);
+        if (protectedChannelIds.has(existing.id) || protectedCategoryIds.has(existing.parentId)) {
+            throw new Error("Protectie: canal public, programari sau CENTRU-BOT-ETC exclus din executie: " + item.name);
+        }
+        if (!existing.manageable) {
             throw new Error("Preverificare esuata: canalul \"" + item.name + "\" nu poate fi administrat de bot.");
         }
         if (item.category && !plannedCategoryNames.has(item.category)) {
@@ -888,10 +902,70 @@ async function handleButton(interaction) {
         addHistory("plan_aprobat", { planId, userId: interaction.user.id });
         await saveState();
         await notifyChannel("✅ ETC Architect — plan aprobat de Fondator\nID plan: " + planId + "\nExecutia nu a inceput inca.");
+        const executeRow = new ActionRowBuilder().addComponents(
+            new ButtonBuilder()
+                .setCustomId("architect:execute:" + planId)
+                .setLabel("APLICA MODIFICARILE")
+                .setStyle(ButtonStyle.Success),
+            new ButtonBuilder()
+                .setCustomId("architect:reject:" + planId)
+                .setLabel("ANULEAZA PLANUL")
+                .setStyle(ButtonStyle.Danger)
+        );
         return interaction.update({
-            content: "PLAN APROBAT de Fondator. Inca nu s-a modificat nimic pe server. Pentru executie foloseste /architect aplica.",
-            components: []
+            content: "PLAN APROBAT de Fondator. Serverul nu a fost modificat inca. Apasa APLICA MODIFICARILE pentru executie.",
+            components: [executeRow]
         });
+    }
+
+    if (action === "execute") {
+        if (!state.approved) {
+            return interaction.update({ content: "Planul nu este aprobat. Genereaza din nou confirmarea Fondatorului.", components: [] });
+        }
+        await interaction.deferUpdate();
+        const approvedPlan = state.pendingPlan;
+        state.approved = false;
+        await saveState();
+        try {
+            await notifyChannel(
+                "🚧 ETC Architect — executie pornita din buton\nID plan: " + approvedPlan.id +
+                "\n" + planSummary(approvedPlan.data)
+            );
+            const result = await executePlan(
+                await client.guilds.fetch(GUILD_ID),
+                approvedPlan.data,
+                interaction.user.id
+            );
+            state.lastPlan = approvedPlan;
+            state.lastReport = { at: nowIso(), text: executionReport(result), counts: null, warnings: result.warnings };
+            state.pendingPlan = null;
+            state.expiresAt = 0;
+            state.approved = false;
+            addHistory("plan_executat_din_buton", { planId: approvedPlan.id, report: result });
+            await saveState();
+            await notifyChannel(
+                "✅ ETC Architect — executie incheiata din buton\nID plan: " + approvedPlan.id +
+                "\n" + executionReport(result) + "\nVerificare recomandata: /architect audit."
+            );
+            return interaction.editReply({
+                content: "MODIFICARI APLICATE\n\n" + executionReport(result) +
+                    "\n\nExecutia s-a incheiat. Ruleaza /architect audit pentru verificarea finala.",
+                components: []
+            });
+        } catch (error) {
+            addHistory("eroare_executie_din_buton", { planId: approvedPlan.id, error: error.message });
+            await saveState();
+            await notifyChannel(
+                "❌ ETC Architect — executie din buton oprita cu eroare\nID plan: " + approvedPlan.id +
+                "\nMotiv: " + (error.message || "Eroare necunoscuta.") +
+                "\nVerifica raportul inainte de o noua incercare."
+            );
+            return interaction.editReply({
+                content: "EXECUTIA S-A OPRIT CU EROARE\n" + (error.message || "Eroare necunoscuta.") +
+                    "\nVerifica Notificari si ruleaza /architect audit inainte de a reaproba planul.",
+                components: []
+            });
+        }
     }
 
     if (action === "reject") {
@@ -1225,9 +1299,9 @@ async function interactionHandler(interaction) {
             });
             await notifyChannel(
                 "🤖 ETC Architect — plan generat cu AI si validat\nID: " + id +
-                "\\nRoluri noi: " + data.roles.length +
-                " | Categorii noi: " + data.categories.length +
-                " | Canale noi: " + data.channels.length +
+                "\\nRoluri actualizate: " + data.roles.length +
+                " | Categorii actualizate: " + data.categories.length +
+                " | Canale mutate/actualizate: " + data.channels.length +
                 "\\nPlanul este in asteptarea aprobarii Fondatorului. Nu s-a modificat nimic."
             );
             return interaction.editReply({
