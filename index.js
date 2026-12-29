@@ -2202,11 +2202,11 @@ client.on(Events.InteractionCreate, async interaction => {
                     });
                 }
 
-                const recent = events.slice(-10).reverse().map(event => {
+                const recent = events.slice(-7).reverse().map(event => {
                     const detail = event.payload?.analysis || event.payload?.reportPreview || event.payload?.task || event.payload?.summary || event.payload?.message || '';
                     const stamp = event.at ? new Date(event.at).toLocaleString('ro-RO') : 'dată necunoscută';
                     return '**' + event.from + ' · ' + event.type + '** — ' + stamp +
-                        (detail ? '\n' + String(detail).replace(/\s+/g, ' ').slice(0, 220) : '');
+                        (detail ? '\n' + String(detail).replace(/\s+/g, ' ').slice(0, 150) : '');
                 });
                 return interaction.reply({
                     content: '**Ultimele evenimente ETC**\n' + (recent.join('\n\n') || 'Memoria comună este încă goală.'),
