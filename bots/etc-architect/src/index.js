@@ -379,12 +379,12 @@ async function sendBuilderTaskAndWait(task, requestedBy, timeoutMs = 90000) {
             reject(new Error("ETC Builder nu a raspuns in 90 de secunde. Verifica daca botul este online si are Message Content Intent activ."));
         }, timeoutMs);
         pendingBuilderTasks.set(eventId, {
+            timer,
             resolve: payload => {
                 clearTimeout(timer);
                 pendingBuilderTasks.delete(eventId);
                 resolve(payload);
-            },
-            reject
+            }
         });
     });
     try {
@@ -395,8 +395,8 @@ async function sendBuilderTaskAndWait(task, requestedBy, timeoutMs = 90000) {
     } catch (error) {
         const pending = pendingBuilderTasks.get(eventId);
         if (pending) {
+            clearTimeout(pending.timer);
             pendingBuilderTasks.delete(eventId);
-            pending.reject(error);
         }
         throw new Error("Nu am putut transmite cerinta catre Builder: " + error.message);
     }
