@@ -14,6 +14,7 @@ const {
     ChannelType,
     PermissionsBitField,
     AttachmentBuilder,
+    EmbedBuilder,
     ActionRowBuilder,
     ButtonBuilder,
     ButtonStyle,
@@ -110,6 +111,8 @@ const architectIntents = [
 ];
 if (process.env.ARCHITECT_ENABLE_GUILD_MEMBERS_INTENT === "true") architectIntents.push(GatewayIntentBits.GuildMembers);
 const client = new Client({ intents: architectIntents, partials: [Partials.Channel] });
+
+let slashCommandsRegistered = false;
 
 const state = {
     pendingPlan: null,
@@ -1582,6 +1585,7 @@ async function generateArchitectReply(message) {
         || "Nu am reușit să formulez un răspuns. Încearcă din nou.";
 }
 
+// Răspunde numai la provocarea explicită ETC Test; nu execută acțiuni administrative.
 client.on(Events.MessageCreate, async message => {
     try {
         if (message.author.bot || message.webhookId || !message.content?.trim()) return;
@@ -1607,12 +1611,33 @@ client.on(Events.MessageCreate, async message => {
 });
 
 
+
+client.on(Events.MessageCreate, async message => {
+    try {
+        if (!message.inGuild() || message.guildId !== GUILD_ID ||
+            message.author.id !== "1585309285141975062" ||
+            !client.user || !message.mentions.users.has(client.user.id)) return;
+        const embed = new EmbedBuilder()
+            .setTitle("ETC_HEALTH_V1")
+            .addFields(
+                { name: "Discord", value: client.isReady() ? "online" : "offline", inline: true },
+                { name: "Comenzi", value: slashCommandsRegistered ? "înregistrate" : "neconfirmate", inline: true },
+                { name: "Uptime", value: Math.floor(process.uptime()) + " secunde", inline: true }
+            )
+            .setTimestamp();
+        await message.reply({ embeds: [embed], allowedMentions: { parse: [] } });
+    } catch (error) {
+        console.error("[ETC HEALTH] Nu am putut răspunde la verificare:", error.message);
+    }
+});
+
 client.once(Events.ClientReady, async ready => {
     try {
         const rest = new REST({ version: "10" }).setToken(TOKEN);
         await rest.put(Routes.applicationGuildCommands(CLIENT_ID, GUILD_ID), {
             body: [command.toJSON()]
         });
+        slashCommandsRegistered = true;
         const guild = await ready.guilds.fetch(GUILD_ID);
         console.log("ETC ARCHITECT ONLINE: " + ready.user.tag + " | " + guild.name);
         console.log("Comenzi slash inregistrate: status, ajutor, inspectie, roluri, canale, permisiuni, audit, raport, genereaza, importa, plan, previzualizeaza, aprobare, aplica, istoric, diagnostic, securitate, membri, boti, atribuie-rol.");

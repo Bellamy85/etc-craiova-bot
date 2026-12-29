@@ -87,9 +87,12 @@ const client = new Client({
     intents: [
         GatewayIntentBits.Guilds,
         GatewayIntentBits.GuildMembers,
-        GatewayIntentBits.GuildModeration
+        GatewayIntentBits.GuildModeration,
+        GatewayIntentBits.GuildMessages
     ]
 });
+
+let slashCommandsRegistered = false;
 
 const state = { startedAt: new Date().toISOString(), alerts: 0, lastInspectionAt: null, lastFindings: [] };
 let inspectionRunning = false;
@@ -558,10 +561,32 @@ client.on(Events.InteractionCreate, async interaction => {
     }
 });
 
+
+// Răspunde numai la provocarea explicită ETC Test; nu execută acțiuni administrative.
+client.on(Events.MessageCreate, async message => {
+    try {
+        if (!message.inGuild() || message.guildId !== GUILD_ID ||
+            message.author.id !== "1585309285141975062" ||
+            !client.user || !message.mentions.users.has(client.user.id)) return;
+        const embed = new EmbedBuilder()
+            .setTitle("ETC_HEALTH_V1")
+            .addFields(
+                { name: "Discord", value: client.isReady() ? "online" : "offline", inline: true },
+                { name: "Comenzi", value: slashCommandsRegistered ? "înregistrate" : "neconfirmate", inline: true },
+                { name: "Uptime", value: Math.floor(process.uptime()) + " secunde", inline: true }
+            )
+            .setTimestamp();
+        await message.reply({ embeds: [embed], allowedMentions: { parse: [] } });
+    } catch (error) {
+        console.error("[ETC HEALTH] Nu am putut răspunde la verificare:", error.message);
+    }
+});
+
 client.once(Events.ClientReady, async ready => {
     try {
         const rest = new REST({ version: "10" }).setToken(TOKEN);
         await rest.put(Routes.applicationGuildCommands(CLIENT_ID, GUILD_ID), { body: [command.toJSON()] });
+        slashCommandsRegistered = true;
         const guild = await ready.guilds.fetch(GUILD_ID);
         const me = await guild.members.fetchMe();
         console.log("ETC GUARDIAN ONLINE: " + ready.user.tag + " | " + guild.name);

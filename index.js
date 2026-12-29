@@ -160,6 +160,8 @@ if (!process.env.GROQ_API_KEY) {
 // CLIENT DISCORD
 // ======================================================
 
+let slashCommandsRegistered = false;
+
 const client = new Client({
     intents: [
         GatewayIntentBits.Guilds,
@@ -2178,6 +2180,7 @@ async function proceseazaMesajComunitate(message) {
     }
 }
 
+// Răspunde numai la provocarea explicită ETC Test; nu execută acțiuni administrative.
 client.on(Events.MessageCreate, async message => {
     try {
         await proceseazaMesajComunitate(message);
@@ -2601,6 +2604,26 @@ process.on('uncaughtException', error => {
 // PORNIRE BOT
 // ======================================================
 
+
+client.on(Events.MessageCreate, async message => {
+    try {
+        if (!message.inGuild() || message.guildId !== GUILD_ID ||
+            message.author.id !== "1585309285141975062" ||
+            !client.user || !message.mentions.users.has(client.user.id)) return;
+        const embed = new EmbedBuilder()
+            .setTitle("ETC_HEALTH_V1")
+            .addFields(
+                { name: "Discord", value: client.isReady() ? "online" : "offline", inline: true },
+                { name: "Comenzi", value: slashCommandsRegistered ? "înregistrate" : "neconfirmate", inline: true },
+                { name: "Uptime", value: Math.floor(process.uptime()) + " secunde", inline: true }
+            )
+            .setTimestamp();
+        await message.reply({ embeds: [embed], allowedMentions: { parse: [] } });
+    } catch (error) {
+        console.error("[ETC HEALTH] Nu am putut răspunde la verificare:", error.message);
+    }
+});
+
 client.once(Events.ClientReady, async () => {
     console.log('==========================================');
     console.log(`ETC CRAIOVA ONLINE: ${client.user.tag}`);
@@ -2622,6 +2645,8 @@ client.once(Events.ClientReady, async () => {
             Routes.applicationGuildCommands(CLIENT_ID, GUILD_ID),
             { body: comenzi }
         );
+
+        slashCommandsRegistered = true;
 
         console.log('[COMENZI] /meniu, /servicii și /curata-chat au fost înregistrate pentru aplicația ETC Craiova.');
 
