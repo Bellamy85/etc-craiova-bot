@@ -381,7 +381,7 @@ async function interactionHandler(interaction) {
                 createdChannels: result.createdChannels.length,
                 warnings: result.warnings.length
             });
-            await interaction.editReply("**Build AI executat de Architect.**\n" + summary(safePlan) + "\n\n" + report.slice(0, 1300) + "\n\nBuild-ul AI creeaza doar elemente noi si foloseste permisiuni din lista sigura; elementele existente nu sunt modificate.");
+            await interaction.editReply("**Build AI executat de Architect.**\n" + summary(safePlan).slice(0, 450) + "\n\n" + report.slice(0, 1100) + "\n\nBuild-ul AI creeaza doar elemente noi si foloseste permisiuni din lista sigura; elementele existente nu sunt modificate.");
             return;
         }
 
