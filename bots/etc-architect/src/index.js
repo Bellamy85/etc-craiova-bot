@@ -495,7 +495,7 @@ async function interactionHandler(interaction) {
 
         if (sub === "status") {
             await interaction.reply({
-                content: "ETC Architect ONLINE. Server: " + guild.name + ". Acces: numai Fondator. Executie doar dupa aprobare.",
+                content: "ETC Architect ONLINE. Server: " + guild.name + ". Acces: numai Fondator. Build AI aditiv la comanda Fondatorului; planurile JSON manuale necesita confirmare.",
                 ephemeral: true
             });
             return;
