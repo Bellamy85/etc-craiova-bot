@@ -1056,9 +1056,9 @@ async function generatePlanWithAI(guild) {
             if (overwrite.target.type === "member") {
                 throw new Error("Protectie: planul automat nu poate crea overwrite-uri pentru membri individuali.");
             }
-            if ((overwrite.target.type === "role" && overwrite.target.id === founderId) &&
+            if ((overwrite.target.type === "role" && protectedRoleIds.has(overwrite.target.id)) &&
                 overwrite.deny.length) {
-                throw new Error("Protectie: planul nu poate refuza permisiuni rolului Fondator.");
+                throw new Error("Protectie: planul nu poate refuza permisiuni rolurilor de conducere si administrare ETC.");
             }
             const unsafeAllow = overwrite.allow.filter(permission => !safeOverwriteAllow.has(permission));
             if (unsafeAllow.length) {
