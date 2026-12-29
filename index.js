@@ -59,6 +59,9 @@ const CANALE_CENTRU_ID = {
 const GROQ_MODEL = 'openai/gpt-oss-120b';
 
 const FISIER_STATISTICI = path.join(__dirname, 'ticket-stats.json');
+const FISIER_MEMORIE_BOTI = path.join(__dirname, 'etc-bus-memory.json');
+const PREFIX_ETC_BUS = 'ETC_BUS_V1 ';
+let coadaMemorieBoti = Promise.resolve();
 
 const OWNER_ONLY = [
     PermissionFlagsBits.ViewChannel,
@@ -2011,10 +2014,66 @@ async function proceseazaMesajClient(message) {
 // MESAJ NOU ÎN TICHet
 // ======================================================
 
+async function memoreazaEvenimentBot(message) {
+    if (message.channelId !== CANALE_CENTRU_ID.notificari) return false;
+    if (!message.content?.startsWith(PREFIX_ETC_BUS)) return false;
+
+    let event;
+    try {
+        event = JSON.parse(message.content.slice(PREFIX_ETC_BUS.length));
+    } catch {
+        console.warn('[ETC BUS] Eveniment JSON invalid primit de la un bot.');
+        return false;
+    }
+
+    if (
+        !event || event.version !== 1 ||
+        typeof event.id !== 'string' ||
+        typeof event.from !== 'string' ||
+        typeof event.to !== 'string' ||
+        typeof event.type !== 'string' ||
+        !event.payload || typeof event.payload !== 'object' || Array.isArray(event.payload)
+    ) {
+        console.warn('[ETC BUS] Structura evenimentului primit este invalida.');
+        return false;
+    }
+
+    const record = {
+        eventId: event.id,
+        at: event.at || new Date().toISOString(),
+        from: event.from,
+        to: event.to,
+        type: event.type,
+        correlationId: event.correlationId || null,
+        payload: event.payload,
+        sourceBotId: message.author.id,
+        sourceBotTag: message.author.tag,
+        discordMessageId: message.id
+    };
+
+    coadaMemorieBoti = coadaMemorieBoti.catch(() => {}).then(async () => {
+        let history = [];
+        try {
+            history = JSON.parse(await fs.readFile(FISIER_MEMORIE_BOTI, 'utf8'));
+            if (!Array.isArray(history)) history = [];
+        } catch {
+            history = [];
+        }
+        history.push(record);
+        await fs.writeFile(FISIER_MEMORIE_BOTI, JSON.stringify(history.slice(-500), null, 2), 'utf8');
+    });
+    await coadaMemorieBoti;
+    console.log(`[ETC BUS] Eveniment primit: ${record.from} / ${record.type} / ${record.eventId}`);
+    return true;
+}
+
 client.on(Events.MessageCreate, async message => {
     try {
         if (!message.guild || message.guild.id !== GUILD_ID) return;
-        if (message.author.bot) return;
+        if (message.author.bot) {
+            await memoreazaEvenimentBot(message);
+            return;
+        }
 
         await proceseazaMesajClient(message);
     } catch (error) {
