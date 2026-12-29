@@ -18,12 +18,14 @@ const {
 } = require("discord.js");
 const fs = require("node:fs/promises");
 const path = require("node:path");
+const { randomUUID } = require("node:crypto");
 
 const TOKEN = process.env.DISCORD_TOKEN || process.env.GUARDIAN_DISCORD_TOKEN;
 const CLIENT_ID = process.env.DISCORD_CLIENT_ID || process.env.GUARDIAN_DISCORD_CLIENT_ID || "1584738011826880645";
 const GUILD_ID = process.env.DISCORD_GUILD_ID || process.env.GUARDIAN_DISCORD_GUILD_ID || "1583092125204218040";
 const OWNER_ID = process.env.DISCORD_OWNER_ID || process.env.GUARDIAN_DISCORD_OWNER_ID || "1433505168712012017";
 const NOTIFICATION_CHANNEL_ID = process.env.GUARDIAN_NOTIFICATION_CHANNEL_ID || "1586106458725027991";
+const ETC_BUS_CHANNEL_ID = process.env.ETC_BUS_CHANNEL_ID || "1584285738353295452";
 const SCAN_INTERVAL_HOURS = Math.max(1, Number(process.env.GUARDIAN_SCAN_INTERVAL_HOURS || 3));
 const FLAGS = PermissionsBitField.Flags;
 const DATA_DIR = path.join(__dirname, "..", "data");
@@ -84,9 +86,37 @@ function dateText(value) {
 }
 function clip(value, max = 3500) { return String(value || "").slice(0, max); }
 
+async function publishGuardianEvent(title, description) {
+    try {
+        const channel = await client.channels.fetch(ETC_BUS_CHANNEL_ID);
+        if (!channel || !channel.isTextBased() || !channel.isSendable() || channel.guildId !== GUILD_ID) {
+            throw new Error("Canalul comun ETC nu este accesibil.");
+        }
+        const event = {
+            version: 1,
+            id: randomUUID(),
+            at: now(),
+            from: "guardian",
+            to: "etc-craiova",
+            type: "guardian_alert",
+            correlationId: null,
+            payload: { title: clip(title, 120), description: clip(description, 1150) }
+        };
+        await channel.send({
+            content: "ETC_BUS_V1 " + JSON.stringify(event),
+            allowedMentions: { parse: [] }
+        });
+        return true;
+    } catch (error) {
+        console.error("[GUARDIAN] Nu am putut publica in memoria centrala ETC:", error.message);
+        return false;
+    }
+}
+
 async function sendNotice(title, description, color = 0xD4AF37) {
     const body = "🛡️ **ETC GUARDIAN — " + title + "**\n" + clip(description, 3500);
     console.log("[GUARDIAN] " + title + ": " + clip(description, 1800).replace(/\n/g, " | "));
+    await publishGuardianEvent(title, description);
     if (!NOTIFICATION_CHANNEL_ID) {
         console.warn("[GUARDIAN] GUARDIAN_NOTIFICATION_CHANNEL_ID nu este configurat; notificarea a ramas in consola.");
         return false;
