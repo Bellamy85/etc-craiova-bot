@@ -1,4 +1,5 @@
 require("dotenv").config();
+const { randomUUID } = require("node:crypto");
 
 const {
     Client, Events, GatewayIntentBits, REST, Routes,
@@ -14,6 +15,8 @@ const TOKEN = process.env.DISCORD_TOKEN;
 const CLIENT_ID = process.env.DISCORD_CLIENT_ID;
 const GUILD_ID = process.env.DISCORD_GUILD_ID;
 const OWNER_ID = process.env.DISCORD_OWNER_ID;
+const ETC_BUS_CHANNEL_ID = process.env.ETC_BUS_CHANNEL_ID || "1584285738353295452";
+const BUILDER_BOT_ID = process.env.BUILDER_BOT_ID || "";
 const MAX_BYTES = Number(process.env.MAX_CONFIG_BYTES || 262144);
 const APPROVAL_MS = Number(process.env.APPROVAL_TTL_MINUTES || 20) * 60000;
 const FLAGS = PermissionsBitField.Flags;
@@ -36,6 +39,8 @@ const command = new SlashCommandBuilder()
     .addSubcommand(s => s.setName("aplica").setDescription("Executa planul aprobat")
         .addStringOption(o => o.setName("confirmare").setDescription("Scrie exact APROBA CONFIGURAREA").setRequired(true)))
     .addSubcommand(s => s.setName("audit").setDescription("Verifica existenta elementelor din plan"))
+    .addSubcommand(s => s.setName("builder").setDescription("Trimite o cerinta tehnica catre ETC Builder")
+        .addStringOption(o => o.setName("cerinta").setDescription("Ce trebuie analizat sau pregatit de Builder").setRequired(true).setMaxLength(1000)))
     .addSubcommand(s => s.setName("ajutor").setDescription("Afiseaza comenzile"));
 
 const client = new Client({
@@ -289,6 +294,33 @@ async function interactionHandler(interaction) {
         const sub = interaction.options.getSubcommand();
         const guild = await client.guilds.fetch(GUILD_ID);
 
+        if (sub === "builder") {
+            const task = interaction.options.getString("cerinta", true).trim();
+            const channel = await client.channels.fetch(ETC_BUS_CHANNEL_ID).catch(() => null);
+            if (!channel || !channel.isTextBased() || !channel.isSendable()) {
+                throw new Error("Canalul comun ETC nu este accesibil pentru Architect: " + ETC_BUS_CHANNEL_ID);
+            }
+            const event = {
+                version: 1,
+                id: randomUUID(),
+                at: new Date().toISOString(),
+                from: "architect",
+                to: "builder",
+                type: "task",
+                correlationId: null,
+                payload: { task, requestedBy: interaction.user.id }
+            };
+            await channel.send({
+                content: "ETC_BUS_V1 " + JSON.stringify(event),
+                allowedMentions: { parse: [] }
+            });
+            await interaction.reply({
+                content: "Cerinta a fost transmisa catre ETC Builder in canalul comun. Builder va analiza si va publica raspunsul acolo; Architect ramane responsabil de orice executie Discord.",
+                ephemeral: true
+            });
+            return;
+        }
+
         if (sub === "status") {
             await interaction.reply({
                 content: "ETC Architect ONLINE. Server: " + guild.name + ". Acces: numai Fondator. Executie doar dupa aprobare.",
@@ -438,7 +470,21 @@ async function generateArchitectReply(message) {
 
 client.on(Events.MessageCreate, async message => {
     try {
-        if (message.author.bot || message.webhookId || !message.content?.trim()) return;
+        if (message.webhookId || !message.content?.trim()) return;
+
+        if (message.author.bot) {
+            if (!message.inGuild() || message.channelId !== ETC_BUS_CHANNEL_ID) return;
+            if (message.author.id === client.user.id) return;
+            if (BUILDER_BOT_ID && message.author.id !== BUILDER_BOT_ID) return;
+            if (!message.content.startsWith("ETC_BUS_V1 ")) return;
+            let event;
+            try { event = JSON.parse(message.content.slice("ETC_BUS_V1 ".length)); }
+            catch { return; }
+            if (!event || event.version !== 1 || event.from !== "builder" || event.to !== "architect") return;
+            if (!["task_received", "task_analysis", "task_error"].includes(event.type)) return;
+            console.log("[ETC BUS] Raspuns Builder primit:", event.type, event.correlationId || event.id);
+            return;
+        }
 
         const cooldownKey = message.channel.id + ":" + message.author.id;
         const now = Date.now();
