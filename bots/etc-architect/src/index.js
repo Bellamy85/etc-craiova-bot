@@ -65,6 +65,7 @@ let plan = null;
 let lastPlan = null;
 let expiresAt = 0;
 let lastReport = null;
+const pendingBuilderTasks = new Map();
 
 function assertFounder(interaction) {
     if (!interaction.inGuild() || interaction.guildId !== GUILD_ID) {
@@ -356,6 +357,52 @@ async function publishArchitectEvent(type, payload) {
     return true;
 }
 
+async function sendBuilderTaskAndWait(task, requestedBy, timeoutMs = 90000) {
+    const channel = await client.channels.fetch(ETC_BUS_CHANNEL_ID).catch(() => null);
+    if (!channel || !channel.isTextBased() || !channel.isSendable()) {
+        throw new Error("Canalul comun ETC nu este accesibil pentru a trimite cerinta catre Builder.");
+    }
+    const eventId = randomUUID();
+    const event = {
+        version: 1,
+        id: eventId,
+        at: new Date().toISOString(),
+        from: "architect",
+        to: "builder",
+        type: "task",
+        correlationId: null,
+        payload: { task, requestedBy }
+    };
+    const resultPromise = new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+            pendingBuilderTasks.delete(eventId);
+            reject(new Error("ETC Builder nu a raspuns in 90 de secunde. Verifica daca botul este online si are Message Content Intent activ."));
+        }, timeoutMs);
+        pendingBuilderTasks.set(eventId, {
+            resolve: payload => {
+                clearTimeout(timer);
+                pendingBuilderTasks.delete(eventId);
+                resolve(payload);
+            },
+            reject
+        });
+    });
+    try {
+        await channel.send({
+            content: "ETC_BUS_V1 " + JSON.stringify(event),
+            allowedMentions: { parse: [] }
+        });
+    } catch (error) {
+        const pending = pendingBuilderTasks.get(eventId);
+        if (pending) {
+            pendingBuilderTasks.delete(eventId);
+            pending.reject(error);
+        }
+        throw new Error("Nu am putut transmite cerinta catre Builder: " + error.message);
+    }
+    return resultPromise;
+}
+
 async function interactionHandler(interaction) {
     if (!interaction.isChatInputCommand() || interaction.commandName !== "architect") return;
 
@@ -367,7 +414,11 @@ async function interactionHandler(interaction) {
         if (sub === "construieste") {
             await interaction.deferReply({ ephemeral: true });
             const task = interaction.options.getString("cerinta", true).trim();
-            const generated = await generatePlanWithAI(task);
+            const builderResult = await sendBuilderTaskAndWait(task, interaction.user.id);
+            if (builderResult.status !== "analysis_ready" || !builderResult.analysis) {
+                throw new Error("ETC Builder nu a furnizat o analiza AI utilizabila: " + (builderResult.message || builderResult.status || "raspuns invalid") + ". Configureaza GROQ_API_KEY in serviciul Builder si verifica intentul Message Content.");
+            }
+            const generated = await generatePlanWithAI(task, builderResult.analysis);
             const safePlan = validateGeneratedPlan(generated);
             const result = await executePlan(guild, safePlan, interaction.user.id);
             lastPlan = safePlan;
@@ -598,7 +649,7 @@ const conversationCooldown = new Map();
 const GROQ_API_KEY = process.env.GROQ_API_KEY || "";
 const GROQ_MODEL = process.env.GROQ_MODEL || "openai/gpt-oss-120b";
 
-async function generatePlanWithAI(task) {
+async function generatePlanWithAI(task, builderAnalysis = "") {
     if (!GROQ_API_KEY) throw new Error("Lipseste GROQ_API_KEY. AI Architect nu poate genera planul.");
     const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
         method: "POST",
@@ -615,7 +666,7 @@ async function generatePlanWithAI(task) {
                     role: "system",
                     content: "Generezi exclusiv un plan JSON valid pentru ETC Architect. Schema obligatorie: {version:1,updateExisting:false,roles:[],categories:[],channels:[]}. Nu include Markdown sau explicatii in afara JSON. Creeaza doar elemente noi; nu sterge si nu actualiza elemente existente. Maximum 50 de elemente. Permisiuni permise: ViewChannel, SendMessages, ReadMessageHistory, EmbedLinks, AttachFiles, UseApplicationCommands, Connect, Speak, Stream, SendMessagesInThreads, CreatePublicThreads, CreatePrivateThreads, UseExternalEmojis, AddReactions. Overwrite targets numai {type:'role',name:'...'} sau @everyone. Nu acorda Administrator, ManageRoles, ManageChannels, ManageGuild, ManageWebhooks, KickMembers sau BanMembers. Foloseste denumiri si instructiuni in romana."
                 },
-                { role: "user", content: String(task).slice(0, 1200) }
+                { role: "user", content: "Cerinta Fondatorului:\n" + String(task).slice(0, 1200) + "\n\nAnaliza tehnica ETC Builder:\n" + String(builderAnalysis).slice(0, 1300) }
             ]
         })
     });
@@ -726,6 +777,10 @@ client.on(Events.MessageCreate, async message => {
             if (!event || event.version !== 1 || event.from !== "builder" || event.to !== "architect") return;
             if (!["task_received", "task_analysis", "task_error"].includes(event.type)) return;
             console.log("[ETC BUS] Raspuns Builder primit:", event.type, event.correlationId || event.id);
+            if (event.type === "task_analysis" || event.type === "task_error") {
+                const pending = pendingBuilderTasks.get(event.correlationId);
+                if (pending) pending.resolve(event.payload || { status: "error", message: "Raspuns Builder gol." });
+            }
             if (event.type === "task_analysis") {
                 const review = event.payload?.status === "analysis_ready"
                     ? await reviewBuilderAnalysis(event)
