@@ -20,7 +20,7 @@ if (!TOKEN) {
   console.error('[ETC WHATSAPP] DISCORD_TOKEN lipsește.');
   process.exit(78);
 }
-if (/^Bot\\s+/i.test(TOKEN)) {
+if (/^Bot\s+/i.test(TOKEN)) {
   console.error('[ETC WHATSAPP] Tokenul trebuie introdus fără prefixul Bot.');
   process.exit(78);
 }
@@ -112,7 +112,7 @@ client.on(Events.InteractionCreate, async interaction => {
         '• Server: Evermore Tattoo Craiova',
         '• Uptime: ' + uptimeText(),
         '• Meta WhatsApp: neconectat încă; integrarea se activează separat după deblocarea contului Meta.'
-      ].join('\\n'),
+      ].join('\n'),
       ephemeral: true
     });
   }
@@ -124,7 +124,7 @@ client.on(Events.InteractionCreate, async interaction => {
         'Acest bot confirmă funcționarea identității ETC WhatsApp pe Discord.',
         'Integrarea Meta WhatsApp Business nu este activată în această etapă.',
         'Folosește /whatsapp-status pentru starea procesului.'
-      ].join('\\n'),
+      ].join('\n'),
       ephemeral: true
     });
   }
