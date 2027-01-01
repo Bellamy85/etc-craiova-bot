@@ -69,7 +69,7 @@ client.once(Events.ClientReady, async readyClient => {
     console.log('ID bot: ' + readyClient.user.id);
     console.log('Server verificat: ' + guild.name + ' (' + guild.id + ')');
     console.log('Comenzi înregistrate: /whatsapp-status, /whatsapp-ajutor');
-    console.log('Mod: Discord בלבד; Meta WhatsApp rămâne separat și dezactivat.');
+    console.log('Mod: numai Discord; Meta WhatsApp rămâne separat și dezactivat.');
     console.log('==========================================');
   } catch (error) {
     console.error('[ETC WHATSAPP] Eroare la verificarea serverului sau înregistrarea comenzilor:', error);
