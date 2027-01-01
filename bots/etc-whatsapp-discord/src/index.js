@@ -15,6 +15,7 @@ const CLIENT_ID = process.env.DISCORD_CLIENT_ID || '1585491277393301516';
 const GUILD_ID = process.env.DISCORD_GUILD_ID || '1583092125204218040';
 const EXPECTED_CLIENT_ID = '1585491277393301516';
 const startedAt = Date.now();
+let commandsRegistered = false;
 
 if (!TOKEN) {
   console.error('[ETC WHATSAPP] DISCORD_TOKEN lipsește.');
@@ -61,14 +62,20 @@ client.once(Events.ClientReady, async readyClient => {
     }
 
     const guild = await readyClient.guilds.fetch(GUILD_ID);
-    const rest = new REST({ version: '10' }).setToken(TOKEN);
-    await rest.put(Routes.applicationGuildCommands(CLIENT_ID, GUILD_ID), { body: commands });
+    try {
+      const rest = new REST({ version: '10' }).setToken(TOKEN);
+      await rest.put(Routes.applicationGuildCommands(CLIENT_ID, GUILD_ID), { body: commands });
+      commandsRegistered = true;
+      console.log('[ETC WHATSAPP] Comenzile /whatsapp-status și /whatsapp-ajutor au fost înregistrate.');
+    } catch (commandError) {
+      console.error('[ETC WHATSAPP] Botul rămâne online, dar înregistrarea comenzilor a eșuat:', commandError.message);
+    }
 
     console.log('==========================================');
     console.log('ETC WHATSAPP DISCORD ONLINE: ' + readyClient.user.tag);
     console.log('ID bot: ' + readyClient.user.id);
     console.log('Server verificat: ' + guild.name + ' (' + guild.id + ')');
-    console.log('Comenzi înregistrate: /whatsapp-status, /whatsapp-ajutor');
+    console.log('Comenzi înregistrate: ' + (commandsRegistered ? 'DA' : 'NU'));
     console.log('Mod: numai Discord; Meta WhatsApp rămâne separat și dezactivat.');
     console.log('==========================================');
   } catch (error) {
@@ -87,7 +94,7 @@ client.on(Events.MessageCreate, async message => {
     .setTitle('ETC_HEALTH_V1')
     .addFields(
       { name: 'Discord', value: client.isReady() ? 'online' : 'offline', inline: true },
-      { name: 'Comenzi', value: 'înregistrate', inline: true },
+      { name: 'Comenzi', value: commandsRegistered ? 'înregistrate' : 'neînregistrate', inline: true },
       { name: 'Uptime', value: uptimeText(), inline: true }
     )
     .setFooter({ text: 'ETC WhatsApp • verificare heartbeat' })
