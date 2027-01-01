@@ -1353,18 +1353,32 @@ async function interactionHandler(interaction) {
                 throw new Error("ETC Architect nu are permisiunea Manage Roles. Nu s-a modificat nimic.");
             }
 
-            // Allowlist pentru aplicatiile/botii ETC cunoscuti. Aplicatiile Aventrix Ro sunt excluse intentionat.
+            // Allowlist pentru toate aplicatiile ETC prezente in inventarul serverului.
+            // AutoMod, Musico si Ticket Tool sunt integrari separate si sunt excluse intentionat.
             const etcBotIds = new Set([
+                "1583206547192938690", // Evermore Tattoo Craiova (bot legacy)
                 "1583784648276967497", // ETC Craiova
                 "1585273896309882923", // ETC Architect
                 "1584738011826880645", // ETC Guardian
                 "1585309285141975062", // ETC Test
                 "1584755166643626068", // ETC Manager
                 "1584764199689654314", // ETC Assist
-                "1584768246630973501", // ETC Assist - a doua aplicatie cunoscuta
+                "1587223359416963215", // ETC Builder
                 "1584784370655301805", // ETC Payments
-                "1585491277393301516", // WhatsApp
-                "1585494815938969724"  // FB Messenger
+                "1585491277393301516", // ETC WhatsApp
+                "1585494815938969724", // Facebook Messenger
+                "1585517017337696341", // ETC Accountant
+                "1585501503148531743", // ETC App Assistant
+                "1585510065702445098", // ETC Cashier
+                "1586109385241919631", // ETC Gmail Assistant
+                "1585496041959194676", // ETC Instagram
+                "1586625983811944570", // ETC Main
+                "1586117381745418242", // ETC Paint
+                "1585505928898281624", // ETC Recruiter
+                "1585991905442013267", // ETC Security
+                "1585700165136683020", // ETC Telegram
+                "1585498564774076518", // ETC TikTok
+                "1585499267739558031"  // ETC Web Assistant
             ]);
 
             const allMembers = await guild.members.fetch();
@@ -1399,16 +1413,11 @@ async function interactionHandler(interaction) {
                 }
             }
 
-            // Architect poate muta roluri numai sub cel mai inalt rol propriu.
-            // Pozitionam rolul comun cat mai sus posibil fara a depasi ierarhia botului.
-            const targetPosition = Math.max(1, me.roles.highest.position - 1);
+            // Pastram pozitia existenta a rolului comun pentru a nu reordona
+            // ierarhia altor roluri ale serverului. Un rol nou ramane la pozitia
+            // implicita, sub rolul Architect.
             if (botRole.position >= me.roles.highest.position) {
                 throw new Error("Rolul BOȚI ETC este la/deasupra rolului Architect. Ridica rolul ETC Architect in ierarhie; nu am incercat sa modific roluri superioare.");
-            }
-            if (botRole.position !== targetPosition) {
-                botRole = await botRole.setPosition(targetPosition, {
-                    reason: "Pozitionare rol comun BOȚI ETC sub rolul de administrare Architect"
-                });
             }
 
             const assigned = [];
