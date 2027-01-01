@@ -2841,7 +2841,7 @@ function pornesteETCWhatsApp() {
         console.warn('[GAZDUIRE COMUNĂ] ETC WhatsApp nu pornește încă: lipsește ETC_WHATSAPP_DISCORD_TOKEN.');
         return;
     }
-    if (/^Bot\\s+/i.test(tokenWhatsApp)) {
+    if (/^Bot\s+/i.test(tokenWhatsApp)) {
         console.error('[GAZDUIRE COMUNĂ] ETC WhatsApp nu pornește: tokenul trebuie să fie brut, fără prefixul Bot.');
         return;
     }
