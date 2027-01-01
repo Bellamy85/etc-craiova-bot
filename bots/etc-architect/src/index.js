@@ -158,11 +158,26 @@ async function notifyChannel(content, attachmentText = null, fileName = "etc-arc
             allowedMentions: { parse: [] }
         });
 
-        console.log("[NOTIFICARI] Activitate publicata in canalul " + NOTIFICATION_CHANNEL_ID + ".");
+        console.log("[NOTIFICARI] ETC Architect a publicat in canalul central " + NOTIFICATION_CHANNEL_ID + ".");
         return true;
     } catch (error) {
-        console.error("[NOTIFICARI] Nu am putut publica in canalul " + NOTIFICATION_CHANNEL_ID + ":", error.message);
-        return false;
+        console.error("[NOTIFICARI] Publicarea in canalul central " + NOTIFICATION_CHANNEL_ID + " a esuat:", error.message);
+        try {
+            const founder = await client.users.fetch(OWNER_ID);
+            const fallbackFiles = attachmentText === null ? [] : [
+                new AttachmentBuilder(Buffer.from(String(attachmentText), "utf8"), { name: fileName })
+            ];
+            await founder.send({
+                content: String(content).slice(0, 1900),
+                files: fallbackFiles,
+                allowedMentions: { parse: [] }
+            });
+            console.warn("[NOTIFICARI] ETC Architect a livrat notificarea prin DM ca rezerva.");
+            return true;
+        } catch (dmError) {
+            console.error("[NOTIFICARI] Nici DM-ul Fondatorului nu este disponibil:", dmError.message);
+            return false;
+        }
     }
 }
 
