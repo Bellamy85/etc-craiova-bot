@@ -108,22 +108,30 @@ async function sendNotice(title, description, color = 0xD4AF37) {
         console.warn("[GUARDIAN] GUARDIAN_NOTIFICATION_CHANNEL_ID nu este configurat; notificarea a ramas in consola.");
         return false;
     }
+    const embed = new EmbedBuilder()
+        .setColor(color)
+        .setTitle("🛡️ ETC GUARDIAN — " + title)
+        .setDescription(clip(description, 3900))
+        .setTimestamp()
+        .setFooter({ text: "ETC Craiova • Securitate Guardian" });
     try {
         const channel = await client.channels.fetch(NOTIFICATION_CHANNEL_ID);
         if (!channel || channel.type !== ChannelType.GuildText || channel.guildId !== GUILD_ID) {
-            throw new Error("Canalul de notificari nu exista, nu este text sau nu apartine serverului configurat.");
+            throw new Error("Canalul central nu exista, nu este text sau nu apartine serverului configurat.");
         }
-        const embed = new EmbedBuilder()
-            .setColor(color)
-            .setTitle("🛡️ ETC GUARDIAN — " + title)
-            .setDescription(clip(description, 3900))
-            .setTimestamp()
-            .setFooter({ text: "ETC Craiova • Securitate Guardian" });
         await channel.send({ embeds: [embed], allowedMentions: { parse: [] } });
         return true;
     } catch (error) {
-        console.error("[GUARDIAN] Nu am putut trimite notificarea:", error.message);
-        return false;
+        console.error("[GUARDIAN] Publicarea in canalul central a esuat:", error.message);
+        try {
+            const founder = await client.users.fetch(OWNER_ID);
+            await founder.send({ embeds: [embed], allowedMentions: { parse: [] } });
+            console.warn("[GUARDIAN] Notificarea a fost livrata prin DM ca rezerva.");
+            return true;
+        } catch (dmError) {
+            console.error("[GUARDIAN] Nici DM-ul Fondatorului nu este disponibil:", dmError.message);
+            return false;
+        }
     }
 }
 
