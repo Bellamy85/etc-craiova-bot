@@ -30,6 +30,7 @@ require('dotenv').config();
 
 const CLIENT_ID = '1583784648276967497';
 const GUILD_ID = '1583092125204218040';
+const CANAL_NOTIFICARI_CENTRAL = process.env.ETC_NOTIFICATION_CHANNEL_ID || '1586052663097696337';
 
 const CATEGORIE_CENTRU_BOT = '1584284278139650068';
 const CATEGORIE_ETC_CRAIOVA_BOT = '1584063532117401600';
@@ -468,27 +469,39 @@ async function jurnalizeaza(titlu, descriere, culoare = 0xD4AF37) {
 
 async function notificaFondator(titlu, descriere) {
     const guild = obtineGuild();
-
-    if (!guild) return;
+    if (!guild) return false;
 
     const embed = new EmbedBuilder()
         .setColor(0xD4AF37)
         .setTitle(titlu)
         .setDescription(String(descriere).slice(0, 4000))
         .setTimestamp()
-        .setFooter({
-            text: 'ETC Craiova • Notificare internă'
-        });
+        .setFooter({ text: 'ETC Craiova • Notificare internă' });
 
-    await trimiteInCanalPrivat('notificari', {
-        content: `<@${guild.ownerId}>`,
-        embeds: [embed],
-        allowedMentions: {
-            users: [guild.ownerId]
+    try {
+        const canal = await obtineCanal(CANAL_NOTIFICARI_CENTRAL);
+        if (!esteCanalText(canal)) {
+            throw new Error('Canalul central de notificări nu este disponibil pentru ETC Craiova.');
         }
-    }).catch(error => {
-        console.error('[EROARE NOTIFICARE FONDATOR]', error);
-    });
+        await canal.send({
+            content: `<@${guild.ownerId}>`,
+            embeds: [embed],
+            allowedMentions: { users: [guild.ownerId] }
+        });
+        console.log('[NOTIFICARI] ETC Craiova a publicat în canalul central ' + CANAL_NOTIFICARI_CENTRAL + '.');
+        return true;
+    } catch (error) {
+        console.error('[EROARE NOTIFICARE FONDATOR] Canal central:', error.message);
+        try {
+            const fondator = await client.users.fetch(guild.ownerId);
+            await fondator.send({ embeds: [embed], allowedMentions: { parse: [] } });
+            console.warn('[NOTIFICARI] ETC Craiova a trimis notificarea prin DM ca rezervă.');
+            return true;
+        } catch (dmError) {
+            console.error('[EROARE NOTIFICARE FONDATOR] Nici canalul, nici DM-ul nu sunt disponibile:', dmError.message);
+            return false;
+        }
+    }
 }
 
 async function jurnalizeazaProgramare(descriere) {
