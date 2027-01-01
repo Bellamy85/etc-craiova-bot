@@ -2817,6 +2817,74 @@ function pornesteETCGuardian() {
     });
 }
 
+
+/* =====================================================
+   GAZDUIRE COMUNA — ETC WHATSAPP (DISCORD)
+   Proces separat; token dedicat, fără secretele celorlalți boți.
+===================================================== */
+let whatsappProcess = null;
+let whatsappRestartTimer = null;
+let whatsappShuttingDown = false;
+
+function pornesteETCWhatsApp() {
+    if (whatsappShuttingDown) return;
+    if (whatsappProcess && whatsappProcess.exitCode === null && whatsappProcess.signalCode === null && !whatsappProcess.killed) {
+        console.log('[GAZDUIRE COMUNĂ] ETC WhatsApp rulează deja; evit pornirea duplicată.');
+        return;
+    }
+
+    const tokenWhatsApp = String(process.env.ETC_WHATSAPP_DISCORD_TOKEN || '')
+        .trim()
+        .replace(/^[\"']|[\"']$/g, '');
+
+    if (!tokenWhatsApp) {
+        console.warn('[GAZDUIRE COMUNĂ] ETC WhatsApp nu pornește încă: lipsește ETC_WHATSAPP_DISCORD_TOKEN.');
+        return;
+    }
+    if (/^Bot\\s+/i.test(tokenWhatsApp)) {
+        console.error('[GAZDUIRE COMUNĂ] ETC WhatsApp nu pornește: tokenul trebuie să fie brut, fără prefixul Bot.');
+        return;
+    }
+
+    const whatsappPath = path.join(__dirname, 'bots', 'etc-whatsapp-discord', 'src', 'index.js');
+    const whatsappEnv = {};
+    for (const key of [
+        'PATH', 'HOME', 'TMPDIR', 'TMP', 'TEMP', 'NODE_ENV', 'NODE_OPTIONS',
+        'NODE_PATH', 'TZ', 'LANG', 'LC_ALL',
+        'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY',
+        'http_proxy', 'https_proxy', 'all_proxy', 'no_proxy'
+    ]) {
+        if (process.env[key]) whatsappEnv[key] = process.env[key];
+    }
+    whatsappEnv.DISCORD_TOKEN = tokenWhatsApp;
+    whatsappEnv.DISCORD_CLIENT_ID = process.env.ETC_WHATSAPP_DISCORD_CLIENT_ID || '1585491277393301516';
+    whatsappEnv.DISCORD_GUILD_ID = process.env.ETC_WHATSAPP_DISCORD_GUILD_ID || '1583092125204218040';
+
+    console.log('[GAZDUIRE COMUNĂ] Pornesc ETC WhatsApp ca proces Discord separat.');
+    whatsappProcess = fork(whatsappPath, [], {
+        cwd: __dirname,
+        env: whatsappEnv,
+        stdio: 'inherit'
+    });
+
+    const currentProcess = whatsappProcess;
+    currentProcess.on('error', error => {
+        console.error('[ETC WHATSAPP] Eroare la pornirea procesului:', error);
+    });
+    currentProcess.on('exit', (code, signal) => {
+        if (whatsappProcess === currentProcess) whatsappProcess = null;
+        console.error(`[ETC WHATSAPP] Proces închis (cod=${code}, semnal=${signal || 'niciunul'}).`);
+        if (whatsappShuttingDown) return;
+        if (code === 78) {
+            console.error('[ETC WHATSAPP] Repornirea automată este suspendată: verifică tokenul dedicat și identitatea aplicației în FadeHost.');
+            return;
+        }
+        console.error('[ETC WHATSAPP] Reîncerc pornirea în 15 secunde.');
+        whatsappRestartTimer = setTimeout(pornesteETCWhatsApp, 15000);
+        if (typeof whatsappRestartTimer.unref === 'function') whatsappRestartTimer.unref();
+    });
+}
+
 function opresteGazduireaComuna(signal) {
     if (architectShuttingDown) return;
     architectShuttingDown = true;
@@ -2838,6 +2906,14 @@ function opresteGazduireaComuna(signal) {
     if (guardianProcess && !guardianProcess.killed) {
         guardianProcess.kill(signal);
     }
+    whatsappShuttingDown = true;
+    if (whatsappRestartTimer) {
+        clearTimeout(whatsappRestartTimer);
+        whatsappRestartTimer = null;
+    }
+    if (whatsappProcess && !whatsappProcess.killed) {
+        whatsappProcess.kill(signal);
+    }
     client.destroy();
 }
 
@@ -2849,6 +2925,7 @@ client.login(process.env.DISCORD_TOKEN)
         console.log('[GAZDUIRE COMUNĂ] ETC Craiova este conectat; verific pornirea celorlalți boți configurați.');
         pornesteETCArchitect();
         pornesteETCGuardian();
+        pornesteETCWhatsApp();
     })
     .catch(error => {
         console.error('[EROARE AUTENTIFICARE ETC CRAIOVA]', error);
