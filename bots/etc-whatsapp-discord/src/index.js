@@ -85,7 +85,7 @@ client.once(Events.ClientReady, async readyClient => {
 });
 
 client.on(Events.MessageCreate, async message => {
-  if (!message.guild || message.guild.id !== GUILD_ID || message.author.bot) return;
+  if (!message.guild || message.guild.id !== GUILD_ID || message.author.id === client.user.id) return;
   if (!message.content.includes('ETC_HEALTH_CHECK_V1')) return;
   if (!message.mentions.users.has(client.user.id)) return;
 
